@@ -11,22 +11,37 @@ of it.
 `app/e2e/passkeys.mjs` with `E2E_NETWORK=testnet`: the web app in headless
 Chrome, with Chrome's virtual WebAuthn authenticator. The passkeys are P-256
 credentials made by Chrome's WebAuthn stack, and each member wallet verifies
-its passkey's assertion on chain. All 15 checks passed.
+its passkey's assertion on chain. All 20 checks passed. Family account
+[CCIV6NWP…](https://stellar.expert/explorer/testnet/contract/CCIV6NWPJIFZS2GCPCNJZZMWYDWLEBQXKYYHJEW3M4G3VDHBCIU66WKJ).
 
 | Step | Transaction |
 | --- | --- |
-| Mom pays 60 XLM alone, one passkey | [0b66d44c…](https://stellar.expert/explorer/testnet/tx/0b66d44c60197a39e4cd4ec78338d406d41b095302fbb32ae801f3074d5bc97a) |
-| Dad pays 40 XLM alone (same daily allowance) | [f35026e9…](https://stellar.expert/explorer/testnet/tx/f35026e9cd15dd7413e44eb8cdd971b1169226b1c273b8d008606a8a82579786) |
+| Mom pays 60 XLM alone, one passkey | [3538bba7…](https://stellar.expert/explorer/testnet/tx/3538bba7da51e66b610c1eb76b6b9c50b7c0c6441d6f229c9baeca15f8a2ce8f) |
+| Dad pays 40 XLM alone (same daily allowance) | [5bdfd0ab…](https://stellar.expert/explorer/testnet/tx/5bdfd0ab8c11e8d745401fd5e7bb2a19d9996c6fe258e8d97b88421ae84fde27) |
 | Mom tries 1 XLM alone, allowance used up | refused in simulation: `NeedsMoreApprovals` |
-| Mom and Dad pay 200 XLM, two passkeys | [eca9770e…](https://stellar.expert/explorer/testnet/tx/eca9770e91fa6def0f15641f3e916a2ae9eec5973b64cf3ad98088b82130a11e) |
-| Dad's old phone after he moved to a new one | refused in simulation by Dad's wallet: `UnknownSigner` |
-| Dad pays 50 XLM alone with his new phone's passkey | [0e402ae8…](https://stellar.expert/explorer/testnet/tx/0e402ae8beb0270f0fe8f6fad7fb211fc063e5c7a40edad6094e1186cd863d87) |
+| Mom and Dad pay 200 XLM, two passkeys | [f59f1202…](https://stellar.expert/explorer/testnet/tx/f59f1202456d1ae141e9fe79615b9277cb090cd9036098ee037c21dd916929c9) |
+| Mom approves 120 XLM and sends Dad an approval link; Dad approves on a second device and that device submits | [48ec688f…](https://stellar.expert/explorer/testnet/tx/48ec688f09f011625bef2a1a0c9904329b9318a63de561d8b623fdd2289f6b8a) |
+| Dad's old phone adds his new phone's passkey to his wallet | [ac45c676…](https://stellar.expert/explorer/testnet/tx/ac45c676c0ffdbd6cd51ff60721e4f4b1668d1a91f25ab5dd13b6ca3c1d0bb67) |
+| Dad's new phone removes the old phone's passkey | [1f529370…](https://stellar.expert/explorer/testnet/tx/1f529370e9e25e50a859409d5bb79a760dee5bac139561e6a4e0f4190165b3c0) |
+| Dad's old phone tries to approve a payment | refused in simulation by Dad's wallet: `UnknownSigner` |
+| Mom and Dad (new phone) raise the daily allowance to 150 XLM | [133034ab…](https://stellar.expert/explorer/testnet/tx/133034ab0cf181590115844c4b00fbb95fbeb26dded62c51fae61e56edace9a9) |
+| Dad pays 50 XLM alone with his new phone's passkey | [3adce6eb…](https://stellar.expert/explorer/testnet/tx/3adce6eb951937023f97c54fefca564129c5961b602539761540f17e662a6488) |
 
-Decoded, the two-passkey payment carries one authorization entry for the
-family account: credentials `ADDRESS_WITH_DELEGATES`, the family's own
-signature `Void`, and two delegate nodes (Mom's and Dad's wallets), each
-holding a `Proof::Passkey` with the WebAuthn assertion. The solo payment
-has the same shape with one delegate.
+Decoded, every family payment and the allowance change carry one
+authorization entry for the family account: credentials
+`ADDRESS_WITH_DELEGATES`, the family's own signature `Void`, and one delegate
+node per approving member wallet, each holding a `Proof::Passkey` with the
+WebAuthn assertion. The family account itself never changed while Dad
+changed phones.
+
+The approval-link payment has exactly the same shape as the two-passkey
+payment made in one browser. Mom's node was signed in her browser before the
+link existed; Dad's node was signed on the second device, which knew nothing
+about the family beyond the link. That works because every node in a
+delegate tree signs the same payload (network, family address, nonce,
+expiry ledger and call). In the test, the second device is a separate Chrome
+profile whose virtual authenticator holds only a copy of Dad's passkey, not
+a physical phone.
 
 ## Family flow, from the scripts
 
@@ -63,6 +78,10 @@ as a `Delegated` signer
   `check_wallet` returned `LoopRisk`, founding a family with it failed, and
   the thief's zero-signature authorization against the family failed. Mom's
   real approval still paid.
+- The web app's Loop Lab page does the same in one click. Its run during the
+  browser test drained another unguarded account the same way:
+  [8260124f…](https://stellar.expert/explorer/testnet/tx/8260124faab88cfffa1a28c42ac2d0dd4849b2b920592c625376e6b0623f8652), whose
+  only "signature" is again a `Delegated` signer with empty bytes.
 
 ## Reproduce
 

@@ -6,7 +6,8 @@ loop guard makes sure no wallet can ever approve on the family's behalf
 without a real signature.
 
 Built for Stellar Hacks: Full Orbit (DoraHacks, December 2026). Ran on the
-public testnet on 17 December 2026, passkeys included:
+public testnet on 17 December 2026 with passkeys, including a payment
+approved through a link opened in a second browser:
 [the transactions](docs/testnet-run.md).
 
 ## Why
@@ -44,7 +45,7 @@ every wallet it delegates to, at every authorization.
 | [`contracts/member-wallet`](contracts/member-wallet) | A personal wallet unlocked by a passkey (WebAuthn, P-256, checked with the host's `secp256r1_verify`) or an ed25519 key. Holds up to 10 keys, so a member can add a new phone and retire a lost one. It is a **leaf**: `__check_auth` verifies one signature and never asks anyone else to authorize anything. |
 | Loop guard ([`guard.rs`](contracts/family/src/guard.rs)) | Accepts an approving wallet only if it is a classic G account, or a contract whose current code is on the family's vetted list of leaf wallets. `Address::executable` resolves CAP-85 external references, so the hash checked is the code that will actually run. Checked at every authorization, because code can change after a wallet joins, even without the wallet doing anything (see below). |
 | [`loop-lab`](loop-lab) | Reproduces the zero-signature loop with an **unmodified** OpenZeppelin smart account (stellar-accounts 0.8.0) and a delegating account with no guard. |
-| [`app`](app) | The web app: start a family with passkeys, pay, change a rule, move to a new phone, and run the Loop Lab, all from the browser. No backend, no wallet extension. |
+| [`app`](app) | The web app: start a family with passkeys, pay, send an approval link to another member's phone, change a rule, move to a new phone, and run the Loop Lab, all from the browser. No backend, no wallet extension. |
 
 ```mermaid
 sequenceDiagram
@@ -88,6 +89,15 @@ sequenceDiagram
   member signs the same payload with their passkey (the WebAuthn challenge
   is the Soroban payload); then it simulates again with the signed tree, so
   the footprint covers every `__check_auth`, and submits.
+- **Approval links.** When the other approver is somewhere else, the payer
+  signs their part and the app makes a link and a QR code. The link carries
+  the half-signed authorization entry, never a key. The other member opens it
+  on their own phone and approves with their passkey; the app asks the
+  browser for any passkey and checks with WebCrypto which waiting wallet's
+  key made the signature, so that phone needs no family data. Then that
+  phone submits. This works because every node of a delegate tree signs the
+  same payload. A link works once (the family's nonce) and expires after
+  8,640 ledgers, about 12 hours; the payer's screen sees it used.
 - **Refusals in words.** The app reads the first contract error from the
   simulation's diagnostic events: "Dad's wallet refused it: the wallet does
   not know that key", not `Error(Auth, InvalidAction)`.
@@ -100,9 +110,11 @@ sequenceDiagram
   lets a stranger drain it, and shows Knotless refusing the same wallet.
 
 [`app/e2e/passkeys.mjs`](app/e2e/passkeys.mjs) runs all of that in headless
-Chrome against a local network, with Chrome's virtual WebAuthn
+Chrome, against a local network or testnet, with Chrome's virtual WebAuthn
 authenticator: the passkeys are real P-256 credentials, and every approval
-is verified on chain by the member wallets.
+is verified on chain by the member wallets. For the approval link, Dad's
+"phone" is a second Chrome profile whose authenticator holds only his
+passkey.
 
 ## What is tested
 
@@ -118,7 +130,7 @@ testnet ([transactions](docs/testnet-run.md)).
 | Loop Lab | 2 | Stock OpenZeppelin wallet: drained with zero signatures; control showing OpenZeppelin's checks really ran |
 | `scripts/family.mjs` | 10 steps | On a real node: solo spends, budget exhausted, two-member spend, strangers refused, Mom moves to a new phone, old key refused, new key works |
 | `scripts/loop-lab.mjs` | 1 run | On a real node: 100 XLM drained with zero signatures without a guard; Knotless refuses the same wallet at the door and in the authorization |
-| `app/e2e/passkeys.mjs` | 15 checks | The web app in Chrome, virtual passkeys, real node: family created with two passkey wallets, solo spends, allowance used up, two-passkey spend, new phone, old phone refused by its own wallet, allowance raised by both, Loop Lab drained and refused |
+| `app/e2e/passkeys.mjs` | 20 checks | The web app in Chrome, virtual passkeys, real node: family created with two passkey wallets, solo spends, allowance used up, two-passkey spend, an approval link approved in a second browser profile that holds only Dad's passkey, new phone, old phone refused by its own wallet, allowance raised by both, Loop Lab drained and refused |
 
 ## Not done yet, and what is simplified
 
@@ -129,10 +141,17 @@ testnet ([transactions](docs/testnet-run.md)).
 - **Demo keys.** The app's "Demo keys" option keeps ed25519 member keys in
   browser storage, to try it without passkey prompts. Passkeys' private keys
   never leave the authenticator.
-- **One browser plays everyone.** The app keeps every member's passkey id in
-  one browser, so one person can act as each member. A member's passkey can
-  still live on their own phone (the browser's cross-device option), but
-  sending an approval request to another person's device is not built.
+- **One browser can play everyone.** For the demo, the browser that starts
+  a family keeps every member's passkey id and the family's details in its
+  storage, so one person can act as each member. Approval links move an
+  approval to another device, but nothing sends the link for you: the payer
+  shares it (copy, share sheet or QR code). There is no notification
+  service.
+- **No physical phones in the tests.** Every passkey in the automated tests
+  comes from Chrome's virtual authenticator, and the "second device" is a
+  second Chrome profile. Real authenticators (Face ID, Android, Windows
+  Hello) produce the same kind of WebAuthn assertion, but they are not part
+  of the automated tests.
 - **A lost only key** can't be replaced inside the wallet: the wallet needs
   one of its current keys to change its keys. Synced passkeys (iCloud
   Keychain, Google Password Manager) cover most lost phones; otherwise the
@@ -173,6 +192,9 @@ cd scripts && KNOTLESS_NETWORK=testnet node family.mjs   # scripts on testnet
   `Error(Auth, InvalidAction)`. Apps must explain refusals themselves; the
   contract's error codes show up in simulation diagnostics, which is where
   the web app reads them.
+- An approval link shows the payment's details to anyone who holds it. It
+  cannot move money without another member's real signature, and the
+  family's rules are checked again when it is submitted.
 
 ## Licence
 
