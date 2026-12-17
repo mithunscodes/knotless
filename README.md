@@ -5,7 +5,9 @@ their own wallet, through Protocol 27's native delegation (CAP-71), and a
 loop guard makes sure no wallet can ever approve on the family's behalf
 without a real signature.
 
-Built for Stellar Hacks: Full Orbit (DoraHacks, December 2026).
+Built for Stellar Hacks: Full Orbit (DoraHacks, December 2026). Ran on the
+public testnet on 17 December 2026, passkeys included:
+[the transactions](docs/testnet-run.md).
 
 ## Why
 
@@ -106,8 +108,8 @@ is verified on chain by the member wallets.
 
 Status on 17 December 2026. Rust tests run in the Soroban test host. The
 scripts and the browser test ran against a local Stellar network at
-protocol 30 (`stellar/quickstart`, also in CI). A run on the public testnet
-is next.
+protocol 30 (`stellar/quickstart`, also in CI) and against the public
+testnet ([transactions](docs/testnet-run.md)).
 
 | Suite | Count | Highlights |
 | --- | --- | --- |
