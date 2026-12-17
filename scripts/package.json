@@ -1,0 +1,16 @@
+{
+  "name": "knotless-scripts",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end runs of Knotless against a real Stellar node: a local quickstart node or testnet.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "family": "node family.mjs",
+    "loop-lab": "node loop-lab.mjs"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.5.0"
+  }
+}
