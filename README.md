@@ -42,6 +42,7 @@ every wallet it delegates to, at every authorization.
 | [`contracts/member-wallet`](contracts/member-wallet) | A personal wallet unlocked by a passkey (WebAuthn, P-256, checked with the host's `secp256r1_verify`) or an ed25519 key. Holds up to 10 keys, so a member can add a new phone and retire a lost one. It is a **leaf**: `__check_auth` verifies one signature and never asks anyone else to authorize anything. |
 | Loop guard ([`guard.rs`](contracts/family/src/guard.rs)) | Accepts an approving wallet only if it is a classic G account, or a contract whose current code is on the family's vetted list of leaf wallets. `Address::executable` resolves CAP-85 external references, so the hash checked is the code that will actually run. Checked at every authorization, because code can change after a wallet joins, even without the wallet doing anything (see below). |
 | [`loop-lab`](loop-lab) | Reproduces the zero-signature loop with an **unmodified** OpenZeppelin smart account (stellar-accounts 0.8.0) and a delegating account with no guard. |
+| [`app`](app) | The web app: start a family with passkeys, pay, change a rule, move to a new phone, and run the Loop Lab, all from the browser. No backend, no wallet extension. |
 
 ```mermaid
 sequenceDiagram
@@ -71,11 +72,42 @@ sequenceDiagram
    the family refusing Mom's very next approval, real key and all, while
    Dad's approvals still work.
 
+## The web app
+
+[`app/`](app) runs a family from the browser, on testnet by default:
+
+- **Start a family.** Each member creates a passkey (Face ID, fingerprint,
+  Windows Hello, or a phone through the browser's "use another device"
+  option). The app deploys one member wallet per person, then the family
+  account, and moves 500 test XLM in.
+- **Pay.** Pick who pays, whom and how much. The app reads the allowance
+  from the chain and says whether one approval is enough. It builds an
+  `ADDRESS_WITH_DELEGATES` authorization naming the approving wallets; each
+  member signs the same payload with their passkey (the WebAuthn challenge
+  is the Soroban payload); then it simulates again with the signed tree, so
+  the footprint covers every `__check_auth`, and submits.
+- **Refusals in words.** The app reads the first contract error from the
+  simulation's diagnostic events: "Dad's wallet refused it: the wallet does
+  not know that key", not `Error(Auth, InvalidAction)`.
+- **New phone.** The old passkey adds the new one to the member's wallet, the
+  new one removes the old, and "Try the old phone" shows the old key
+  refused. The family account is never touched.
+- **Rule change.** Raising the allowance needs the threshold, never one
+  member.
+- **Loop Lab.** Builds the zero-signature loop with stock OpenZeppelin code,
+  lets a stranger drain it, and shows Knotless refusing the same wallet.
+
+[`app/e2e/passkeys.mjs`](app/e2e/passkeys.mjs) runs all of that in headless
+Chrome against a local network, with Chrome's virtual WebAuthn
+authenticator: the passkeys are real P-256 credentials, and every approval
+is verified on chain by the member wallets.
+
 ## What is tested
 
 Status on 17 December 2026. Rust tests run in the Soroban test host. The
-scripts ran against a local Stellar network at protocol 30
-(`stellar/quickstart`, also in CI). A run on the public testnet is next.
+scripts and the browser test ran against a local Stellar network at
+protocol 30 (`stellar/quickstart`, also in CI). A run on the public testnet
+is next.
 
 | Suite | Count | Highlights |
 | --- | --- | --- |
@@ -84,12 +116,21 @@ scripts ran against a local Stellar network at protocol 30
 | Loop Lab | 2 | Stock OpenZeppelin wallet: drained with zero signatures; control showing OpenZeppelin's checks really ran |
 | `scripts/family.mjs` | 10 steps | On a real node: solo spends, budget exhausted, two-member spend, strangers refused, Mom moves to a new phone, old key refused, new key works |
 | `scripts/loop-lab.mjs` | 1 run | On a real node: 100 XLM drained with zero signatures without a guard; Knotless refuses the same wallet at the door and in the authorization |
+| `app/e2e/passkeys.mjs` | 15 checks | The web app in Chrome, virtual passkeys, real node: family created with two passkey wallets, solo spends, allowance used up, two-passkey spend, new phone, old phone refused by its own wallet, allowance raised by both, Loop Lab drained and refused |
 
 ## Not done yet, and what is simplified
 
 - **Fees.** The scripts pay fees from a throwaway account funded by
-  friendbot, never saved. A real app would use a fee sponsor. No key of any
-  kind is in this repository.
+  friendbot, never saved. The web app does the same with a throwaway account
+  it keeps in your browser's storage. A real app would use a fee sponsor.
+  No key of any kind is in this repository.
+- **Demo keys.** The app's "Demo keys" option keeps ed25519 member keys in
+  browser storage, to try it without passkey prompts. Passkeys' private keys
+  never leave the authenticator.
+- **One browser plays everyone.** The app keeps every member's passkey id in
+  one browser, so one person can act as each member. A member's passkey can
+  still live on their own phone (the browser's cross-device option), but
+  sending an approval request to another person's device is not built.
 - **A lost only key** can't be replaced inside the wallet: the wallet needs
   one of its current keys to change its keys. Synced passkeys (iCloud
   Keychain, Google Password Manager) cover most lost phones; otherwise the
@@ -110,9 +151,12 @@ and Node 22.
 
 ```sh
 make test       # build every contract and run all Rust tests
-make lint       # rustfmt, clippy (warnings are errors)
+make lint       # rustfmt, clippy (warnings are errors), app type check
 make node       # start a local Stellar network on :8000
-make e2e        # against it: the family flow and Loop Lab scripts
+make e2e        # against it: family flow and Loop Lab scripts, then the
+                # web app in headless Chrome with virtual passkeys
+make app-dev    # the web app against the local network
+make app        # the web app for testnet, built into app/dist
 cd scripts && KNOTLESS_NETWORK=testnet node family.mjs   # scripts on testnet
 ```
 
@@ -125,7 +169,8 @@ cd scripts && KNOTLESS_NETWORK=testnet node family.mjs   # scripts on testnet
   draft) ships, that stops being true and the guard must check them too.
 - When a family refuses an authorization, clients only see the host's
   `Error(Auth, InvalidAction)`. Apps must explain refusals themselves; the
-  contract's error codes show up in simulation diagnostics.
+  contract's error codes show up in simulation diagnostics, which is where
+  the web app reads them.
 
 ## Licence
 

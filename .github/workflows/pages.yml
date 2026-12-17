@@ -1,0 +1,61 @@
+# Publishes the web app, pointed at testnet, to GitHub Pages.
+# One-time repository setting: Settings > Pages > Source: GitHub Actions.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  STELLAR_CLI_VERSION: 30.1.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            loop-lab
+      - name: Install Stellar CLI
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libudev-dev libdbus-1-dev
+          stellar --version 2>/dev/null | grep -q "$STELLAR_CLI_VERSION" || cargo install --locked stellar-cli --version "$STELLAR_CLI_VERSION"
+      - run: make build
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Build the app for testnet
+        working-directory: app
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+          VITE_NETWORK: testnet
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: app/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

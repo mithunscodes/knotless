@@ -63,3 +63,15 @@ jobs:
           npm ci
           node family.mjs
           node loop-lab.mjs
+      - name: Web app in Chrome with virtual passkeys, on the local network
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+          SCREENSHOTS=screenshots npm run e2e
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-screenshots
+          path: app/screenshots
+          if-no-files-found: ignore

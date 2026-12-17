@@ -6,3 +6,4 @@ dist/
 *.secret
 /test_snapshots/
 **/test_snapshots/
+app/screenshots/
