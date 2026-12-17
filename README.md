@@ -5,6 +5,9 @@ their own wallet, through Protocol 27's native delegation (CAP-71), and a
 loop guard makes sure no wallet can ever approve on the family's behalf
 without a real signature.
 
+**Try it: [mithunscodes.github.io/knotless](https://mithunscodes.github.io/knotless/)**
+(public testnet, test XLM only; needs a browser with passkeys).
+
 Built for Stellar Hacks: Full Orbit (DoraHacks, December 2026). Ran on the
 public testnet on 17 December 2026 with passkeys, including a payment
 approved through a link opened in a second browser:
@@ -132,7 +135,7 @@ testnet ([transactions](docs/testnet-run.md)).
 | `scripts/loop-lab.mjs` | 1 run | On a real node: 100 XLM drained with zero signatures without a guard; Knotless refuses the same wallet at the door and in the authorization |
 | `app/e2e/passkeys.mjs` | 20 checks | The web app in Chrome, virtual passkeys, real node: family created with two passkey wallets, solo spends, allowance used up, two-passkey spend, an approval link approved in a second browser profile that holds only Dad's passkey, new phone, old phone refused by its own wallet, allowance raised by both, Loop Lab drained and refused |
 
-## Not done yet, and what is simplified
+## What is mocked, simplified or not done yet
 
 - **Fees.** The scripts pay fees from a throwaway account funded by
   friendbot, never saved. The web app does the same with a throwaway account
@@ -164,11 +167,22 @@ testnet ([transactions](docs/testnet-run.md)).
   move across a window boundary.
 - Not audited.
 
-## Run it
+## How to run
 
-Needs Rust (the version is pinned in `rust-toolchain.toml`), the
-[Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.1.0, Docker
-and Node 22.
+The quickest way is the live app:
+**[mithunscodes.github.io/knotless](https://mithunscodes.github.io/knotless/)**,
+on the public testnet. Every push to `main` redeploys it
+([workflow](.github/workflows/pages.yml)).
+
+To run the same demo on your machine, one command:
+
+```sh
+make demo       # build the contracts, then open the web app on testnet
+```
+
+That needs Rust (the version is pinned in `rust-toolchain.toml`), the
+[Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.1.0 and
+Node 22. Everything else below also needs Docker, for a local network:
 
 ```sh
 make test       # build every contract and run all Rust tests
@@ -180,6 +194,9 @@ make app-dev    # the web app against the local network
 make app        # the web app for testnet, built into app/dist
 cd scripts && KNOTLESS_NETWORK=testnet node family.mjs   # scripts on testnet
 ```
+
+Passkeys belong to the site that made them: a family started on the live
+app can't be used from `localhost`, and the other way round.
 
 ## Security notes
 

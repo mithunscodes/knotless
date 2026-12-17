@@ -7,8 +7,9 @@
 #                     (scripts also run on testnet: KNOTLESS_NETWORK=testnet)
 #   make app          build the web app into app/dist (testnet by default)
 #   make app-dev      run the web app against the local node
+#   make demo         run the web app locally against testnet (no Docker)
 
-.PHONY: build test lint node e2e app app-dev
+.PHONY: build test lint node e2e app app-dev demo
 
 build:
 	stellar contract build
@@ -18,7 +19,8 @@ test: build
 	cargo test --workspace
 	cd loop-lab && cargo test
 
-lint:
+# The tests import the contracts' Wasm, so clippy needs them built first.
+lint: build
 	cargo fmt --all --check
 	cargo clippy --all-targets -- -D warnings
 	cd loop-lab && cargo fmt --all --check && cargo clippy --all-targets -- -D warnings
@@ -36,3 +38,6 @@ app: build
 
 app-dev: build
 	cd app && npm ci && npx vite --open "/?network=local"
+
+demo: build
+	cd app && npm ci && npx vite --open
