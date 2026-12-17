@@ -21,6 +21,8 @@ export interface PanelProps {
   runFlow: RunFlow;
   update: UpdateRecord;
   addActivity: (item: Omit<ActivityItem, "at">) => void;
+  /** Reads the family again from the chain. */
+  refresh: () => void;
 }
 
 export function Dashboard({ record, update, onForget }: { record: FamilyRecord; update: UpdateRecord; onForget: () => void }) {
@@ -58,7 +60,7 @@ export function Dashboard({ record, update, onForget }: { record: FamilyRecord; 
   };
   const addActivity = (item: Omit<ActivityItem, "at">) => update((r) => withActivity(r, item));
   // Actions wait for fresh numbers, so a choice is never made on a stale allowance.
-  const props: PanelProps = { record, view, busy: busy || refreshing, runFlow, update, addActivity };
+  const props: PanelProps = { record, view, busy: busy || refreshing, runFlow, update, addActivity, refresh: () => void refresh() };
 
   return (
     <div className="dashboard">

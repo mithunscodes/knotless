@@ -19,7 +19,7 @@ import type { FamilyRecord, Member } from "./store";
 import type { StepHandle, StepLink, Steps } from "./steps";
 
 const txLink = (sent: Sent): StepLink => ({ kind: "tx", id: sent.hash });
-const keyWord = (key: MemberKey) => (key.kind === "passkey" ? "passkey" : "demo key");
+export const keyWord = (key: MemberKey) => (key.kind === "passkey" ? "passkey" : "demo key");
 
 /** Who the addresses in a refusal belong to, to explain it in words. */
 export interface Cast {
@@ -133,7 +133,7 @@ export async function createFamily(chain: Chain, payer: Keypair, plan: FamilyPla
 
 // ----- Approving as a family -----
 
-const approverOf = (member: Member, key = member.keys[0]): Approver => ({ name: member.name, wallet: member.wallet, key });
+export const approverOf = (member: Member, key = member.keys[0]): Approver => ({ name: member.name, wallet: member.wallet, key });
 
 /**
  * Runs a call on the family's behalf, approved by `approvers`, showing each

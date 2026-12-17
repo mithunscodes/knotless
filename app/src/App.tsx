@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { forgetFamily, loadFamily, saveFamily, type FamilyRecord } from "./knotless/store";
+import { ApprovePage } from "./ui/ApprovePage";
 import { Dashboard, type UpdateRecord } from "./ui/Dashboard";
 import { useEnv } from "./ui/env";
 import { LoopLab } from "./ui/LoopLab";
@@ -7,9 +8,10 @@ import { Setup } from "./ui/Setup";
 
 const REPO = "https://github.com/mithunscodes/knotless";
 
-type Route = { page: "family" } | { page: "lab" };
+type Route = { page: "family" } | { page: "lab" } | { page: "approve"; request: string };
 function routeOf(hash: string): Route {
   if (hash.startsWith("#/lab")) return { page: "lab" };
+  if (hash.startsWith("#/approve/")) return { page: "approve", request: hash.slice("#/approve/".length) };
   return { page: "family" };
 }
 
@@ -26,6 +28,15 @@ export function App() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  // Another tab (say, an approval link opened here) may change the family.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key?.startsWith(`knotless:${network.name}:family`)) setRecord(loadFamily(network.name));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [network.name]);
 
   const update: UpdateRecord = useCallback((change) => {
     setRecord((prev) => {
@@ -71,6 +82,8 @@ export function App() {
       <main>
         {route.page === "lab" ? (
           <LoopLab />
+        ) : route.page === "approve" ? (
+          <ApprovePage encoded={route.request} update={update} />
         ) : record ? (
           <Dashboard record={record} update={update} onForget={forget} />
         ) : (

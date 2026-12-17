@@ -1,5 +1,6 @@
 // Small shared pieces: addresses, money, steps, cards.
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { encode } from "uqr";
 import type { Step, StepLink } from "../knotless/steps";
 import { formatXlm } from "../stellar/chain";
 import { useEnv } from "./env";
@@ -141,4 +142,48 @@ export function timeLeft(untilSecs: number, nowSecs = Date.now() / 1000): string
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   return h > 0 ? `${h} h ${m} min` : `${m} min`;
+}
+
+/** A QR code, drawn as one SVG path. */
+export function QrCode({ text, label, size = 260 }: { text: string; label: string; size?: number }) {
+  const { path, modules } = useMemo(() => {
+    const qr = encode(text, { ecc: "L", border: 2 });
+    let d = "";
+    qr.data.forEach((row, y) =>
+      row.forEach((on, x) => {
+        if (on) d += `M${x} ${y}h1v1h-1z`;
+      }),
+    );
+    return { path: d, modules: qr.size };
+  }, [text]);
+  return (
+    <svg className="qr" viewBox={`0 0 ${modules} ${modules}`} width={size} height={size} role="img" aria-label={label} shapeRendering="crispEdges">
+      <rect width={modules} height={modules} fill="#fff" />
+      <path d={path} fill="#18211e" />
+    </svg>
+  );
+}
+
+/** A button that copies `text`, then says so. */
+export function CopyButton({ text, children, testId }: { text: string; children: ReactNode; testId?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={async () => {
+        await navigator.clipboard?.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? "Copied" : children}
+    </button>
+  );
+}
+
+/** Roughly how long until a ledger, at about 5 seconds a ledger. */
+export function ledgersLeft(until: number, latest: number): string {
+  const secs = Math.max(0, until - latest) * 5;
+  return timeLeft(Date.now() / 1000 + secs);
 }

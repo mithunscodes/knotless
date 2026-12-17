@@ -135,6 +135,51 @@ try {
   check("balance after paying 300", settled, await balance());
   await shot("03-after-payments");
 
+  // ----- Mom asks Dad, who approves on his own phone from a link -----
+  // Dad's phone: a separate browser profile with its own authenticator,
+  // holding only Dad's passkey (as if created on, or synced to, his phone).
+  // It knows nothing about the family: it reads everything from the link and
+  // the chain, and finds Dad's wallet by checking his passkey's signature
+  // against the waiting wallets' keys.
+  const dadCredentialId = await page.evaluate((net) => {
+    const record = JSON.parse(localStorage.getItem(`knotless:${net}:family`));
+    return record.members.find((m) => m.name === "Dad").keys[0].credentialId;
+  }, NETWORK);
+  const toStd = (b64url) => b64url.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64url.length % 4)) % 4);
+  const laptopKeys = (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials;
+  const dadKey = laptopKeys.find((c) => c.credentialId === toStd(dadCredentialId));
+  const phone = await browser.createBrowserContext();
+  const phonePage = await phone.newPage();
+  await phonePage.setViewport({ width: 430, height: 900 });
+  phonePage.on("pageerror", (e) => console.log(`phone page error: ${e.message}`));
+  const phoneAuth = await addAuthenticator(phonePage);
+  await phoneAuth.session.send("WebAuthn.addCredential", { authenticatorId: phoneAuth.authenticatorId, credential: dadKey });
+
+  await waitIdle();
+  await clickByText('[data-testid="pay-card"] [role="radiogroup"]', "Mom");
+  await setInput('[data-testid="amount"]', "120");
+  await (await page.waitForSelector('[data-testid="ask"]:not([disabled])', { timeout: 60_000 })).click();
+  const link = await (await page.waitForSelector('[data-testid="open-request"]', { timeout: FLOW_TIMEOUT })).evaluate((a) => a.href);
+  check("Mom signs her part and gets a link for Dad", link.includes("#/approve/"), `${link.length} characters`);
+  await shot("03b-request");
+  await phonePage.goto(link);
+  await (await phonePage.waitForSelector('[data-testid="approve-with-passkey"]:not([disabled])', { timeout: 60_000 })).click();
+  const done = await phonePage
+    .waitForSelector('[data-testid="approve-done"]', { timeout: FLOW_TIMEOUT })
+    .then(() => true, () => false);
+  const phoneSteps = await phonePage.$$eval('[data-testid="approve-steps"] li', (lis) => lis.map((li) => li.innerText.replace(/\s+/g, " ")));
+  check("Dad approves on his phone with his passkey, and his phone pays", done, phoneSteps.at(-1));
+  if (SHOTS) await phonePage.screenshot({ path: `${SHOTS}/03c-phone-approval.png`, fullPage: true });
+  const seen = await page
+    .waitForSelector('[data-testid="request"][data-state="done"]', { timeout: 60_000 })
+    .then(() => true, () => false);
+  check("Mom's laptop sees the request used", seen);
+  const paid120 = await page
+    .waitForFunction(() => /80\.00/.test(document.querySelector('[data-testid="balance"]')?.innerText ?? ""), { timeout: 60_000 })
+    .then(() => true, () => false);
+  check("balance after the linked payment of 120", paid120, await balance());
+  await phone.close();
+
   // ----- Dad moves to a new phone -----
   await waitIdle();
   let before = await activityCount();
@@ -158,6 +203,10 @@ try {
   check("Mom and Dad (new phone) raise the allowance to 150 XLM", (await latestActivity()).text.includes("changed the daily allowance"), (await latestActivity()).text);
   await page.waitForFunction(() => /of 150/.test(document.querySelector('[data-testid="allowance-left"]')?.innerText ?? ""), { timeout: 60_000 });
   await pay("Dad pays 50 XLM alone with his new phone", "50", { payer: "Dad", expect: "ok" });
+  const final = await page
+    .waitForFunction(() => /30\.00/.test(document.querySelector('[data-testid="balance"]')?.innerText ?? ""), { timeout: 60_000 })
+    .then(() => true, () => false);
+  check("final balance", final, await balance());
   await shot("04-after-rotation");
 
   const after = await cdp.send("WebAuthn.getCredentials", { authenticatorId });

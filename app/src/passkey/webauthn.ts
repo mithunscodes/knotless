@@ -70,6 +70,37 @@ export async function signWithPasskey(credentialId: Uint8Array, challenge: Uint8
   };
 }
 
+/**
+ * Asks any passkey this site has on the device to sign `challenge`: the
+ * browser lets the person pick one. Used when this browser doesn't know
+ * which passkey belongs to whom, e.g. on the phone of a member who opened
+ * an approval link.
+ */
+export async function signWithAnyPasskey(challenge: Uint8Array): Promise<Assertion> {
+  const credential = await navigator.credentials.get({
+    publicKey: { challenge: Uint8Array.from(challenge), userVerification: "required", timeout: 120_000 },
+  });
+  if (!(credential instanceof PublicKeyCredential)) throw new Error("The passkey did not sign.");
+  const response = credential.response as AuthenticatorAssertionResponse;
+  return {
+    authenticatorData: new Uint8Array(response.authenticatorData),
+    clientDataJSON: new Uint8Array(response.clientDataJSON),
+    signature: derToCompactLowS(new Uint8Array(response.signature)),
+  };
+}
+
+/**
+ * Whether `publicKey` made this assertion: the same check the member wallet
+ * runs on chain (minus the client data checks), done here with WebCrypto to
+ * find which of a wallet's passkeys signed.
+ */
+export async function verifyAssertion(publicKey: Uint8Array, assertion: Assertion): Promise<boolean> {
+  const key = await crypto.subtle.importKey("raw", Uint8Array.from(publicKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const clientHash = new Uint8Array(await crypto.subtle.digest("SHA-256", Uint8Array.from(assertion.clientDataJSON)));
+  const signed = concatBytes(assertion.authenticatorData, clientHash);
+  return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, Uint8Array.from(assertion.signature), Uint8Array.from(signed));
+}
+
 /** The new credential's public key, from SPKI if the browser offers it, else from COSE. */
 function publicKeyOf(response: AuthenticatorAttestationResponse): Uint8Array {
   const spki = response.getPublicKey?.();

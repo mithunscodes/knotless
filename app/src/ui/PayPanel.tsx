@@ -1,16 +1,17 @@
 import { StrKey } from "@stellar/stellar-sdk";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { castOf, explain, pay, soloLeft } from "../knotless/flows";
+import { requestUrl, requestUsed, startPaymentRequest, type StartedRequest } from "../knotless/requests";
 import type { Member } from "../knotless/store";
 import { Steps, type Step } from "../knotless/steps";
 import { formatXlm, xlmToStroops } from "../stellar/chain";
-import { Card, Segmented, StepList } from "./bits";
+import { Card, CopyButton, ledgersLeft, QrCode, Segmented, StepList } from "./bits";
 import type { PanelProps } from "./Dashboard";
 import { useEnv } from "./env";
 
 const CUSTOM = "custom";
 
-export function PayPanel({ record, view, busy, runFlow, addActivity }: PanelProps) {
+export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: PanelProps) {
   const { chain } = useEnv();
   const [payerName, setPayerName] = useState(record.members[0].name);
   const [payee, setPayee] = useState(record.payees[0].address);
@@ -18,6 +19,7 @@ export function PayPanel({ record, view, busy, runFlow, addActivity }: PanelProp
   const [amount, setAmount] = useState("60");
   const [extra, setExtra] = useState<string[]>([]);
   const [steps, setSteps] = useState<Step[]>([]);
+  const [request, setRequest] = useState<StartedRequest | null>(null);
 
   const payer = record.members.find((m) => m.name === payerName) ?? record.members[0];
   const others = record.members.filter((m) => m !== payer);
@@ -41,6 +43,21 @@ export function PayPanel({ record, view, busy, runFlow, addActivity }: PanelProp
   const coApprovers = solo ? [] : [...picked, ...others.filter((m) => !picked.includes(m))].slice(0, threshold - 1);
   const approvers = [payer, ...coApprovers];
   const ready = !busy && view !== null && stroops !== null && toOk;
+
+  const others_ = coApprovers.map((m) => m.name).join(" and ");
+  const ask = () =>
+    stroops !== null &&
+    runFlow(async (fees) => {
+      setRequest(null);
+      const log = new Steps(setSteps);
+      try {
+        const started = await startPaymentRequest(chain, fees, record, { to, toName, amount: stroops, approvers, signHere: [payer] }, log);
+        setRequest(started);
+        addActivity({ tone: "info", text: `${payer.name} asked ${others_} to approve ${formatXlm(stroops)} XLM to ${toName}` });
+      } catch (e) {
+        addActivity({ tone: "refused", text: `${payer.name}'s request for ${formatXlm(stroops)} XLM to ${toName} failed. ${explain(e, castOf(record))}` });
+      }
+    });
 
   const run = (who: Member[]) =>
     stroops !== null &&
@@ -125,12 +142,113 @@ export function PayPanel({ record, view, busy, runFlow, addActivity }: PanelProp
           {solo || stroops === null ? `Pay${stroops ? ` ${formatXlm(stroops)} XLM` : ""}` : `Pay ${formatXlm(stroops)} XLM with ${coApprovers.map((m) => m.name).join(" and ")}`}
         </button>
         {!solo && stroops !== null && (
+          <button type="button" onClick={ask} disabled={!ready} data-testid="ask">
+            Send {others_} an approval link
+          </button>
+        )}
+        {!solo && stroops !== null && (
           <button type="button" className="ghost" onClick={() => run([payer])} disabled={!ready} data-testid="pay-alone">
             Try with {payer.name} alone
           </button>
         )}
       </div>
       <StepList steps={steps} testId="pay-steps" />
+      {request && (
+        <RequestBox
+          key={request.request.entry.toXDR("base64")}
+          started={request}
+          names={request.details.approvers.filter((a) => !a.signed).map((a) => record.members.find((m) => m.wallet === a.wallet)?.name ?? "a member")}
+          onSettled={(who) => {
+            addActivity({ tone: "ok", text: `${who} approved from the link; the family paid ${formatXlm(request.details.transfer?.amount ?? 0n)} XLM to ${request.request.payeeName}` });
+            refresh();
+          }}
+          onClose={() => setRequest(null)}
+        />
+      )}
     </Card>
+  );
+}
+
+/** The link and QR code for a request, and its status until it's used or expires. */
+function RequestBox({ started, names, onSettled, onClose }: { started: StartedRequest; names: string[]; onSettled: (who: string) => void; onClose: () => void }) {
+  const { chain } = useEnv();
+  const link = useMemo(() => requestUrl(started.request), [started]);
+  const [state, setState] = useState<"waiting" | "done" | "expired">("waiting");
+  const [latest, setLatest] = useState<number | null>(null);
+  const who = names.join(" and ");
+
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const [used, ledger] = await Promise.all([requestUsed(chain, started.details), chain.latestLedger()]);
+        if (stopped) return;
+        setLatest(ledger);
+        if (used) {
+          setState("done");
+          onSettled(who);
+          return;
+        }
+        if (ledger >= started.details.validUntil) {
+          setState("expired");
+          return;
+        }
+      } catch {
+        // A failed check is retried on the next tick.
+      }
+      if (!stopped) timer = setTimeout(tick, 4000);
+    };
+    timer = setTimeout(tick, 1000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+    // onSettled is called once, when the request is used.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chain, started]);
+
+  return (
+    <div className={`request-box ${state}`} data-testid="request" data-state={state}>
+      {state === "waiting" && <QrCode text={link} label={`Approval link for ${who}`} size={300} />}
+      <div className="request-text">
+        {state === "waiting" && (
+          <>
+            <p>
+              <strong>Waiting for {who}.</strong>{" "}
+              {names.length > 1
+                ? `Send them the link, or scan the code. Each approves with a passkey on their own phone, and the last one sends the payment.`
+                : `Send ${who} the link, or scan the code with ${who}'s phone. ${who} approves there with a passkey, and that phone sends the payment.`}
+            </p>
+            <div className="actions">
+              <CopyButton text={link} testId="copy-request">
+                Copy link
+              </CopyButton>
+              {"share" in navigator && (
+                <button type="button" onClick={() => navigator.share({ title: "Approve a family payment", url: link }).catch(() => {})}>
+                  Share
+                </button>
+              )}
+              <a className="button-link" href={link} target="_blank" rel="noreferrer" data-testid="open-request">
+                Open as {who} here
+              </a>
+            </div>
+            <p className="muted small">
+              Works once{latest !== null ? `, for about ${ledgersLeft(started.details.validUntil, latest)}` : ""}. The link holds no key: without {who}'s
+              passkey it can't move anything.
+            </p>
+          </>
+        )}
+        {state === "done" && (
+          <p>
+            <strong>{who} approved.</strong> The payment went through.
+          </p>
+        )}
+        {state === "expired" && <p>This request expired before {who} approved it. Nothing was paid.</p>}
+        <button type="button" className="link" onClick={onClose}>
+          {state === "waiting" ? "Stop watching" : "Close"}
+        </button>
+      </div>
+    </div>
   );
 }

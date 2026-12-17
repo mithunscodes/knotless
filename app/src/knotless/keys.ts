@@ -1,7 +1,7 @@
 // A member's keys, and how they become the member wallet's `Signer` and
 // `Proof` values (see contracts/member-wallet/src/lib.rs).
 import { Keypair, xdr } from "@stellar/stellar-sdk";
-import { createPasskey, fromBase64Url, fromHex, signWithPasskey, toBase64Url, toHex } from "../passkey/webauthn";
+import { createPasskey, fromBase64Url, fromHex, signWithPasskey, toBase64Url, toHex, type Assertion } from "../passkey/webauthn";
 
 export type KeyKind = "passkey" | "ed25519";
 
@@ -62,11 +62,16 @@ export async function proofVal(key: MemberKey, payload: Uint8Array): Promise<xdr
     return xdr.ScVal.scvVec([sym("Ed25519"), bytes(kp.rawPublicKey()), bytes(kp.sign(payload))]);
   }
   const assertion = await signWithPasskey(fromBase64Url(key.credentialId), payload);
+  return passkeyProof(fromHex(key.publicKey), assertion);
+}
+
+/** `Proof::Passkey(public_key, WebAuthnSignature)` for an assertion. */
+export function passkeyProof(publicKey: Uint8Array, assertion: Assertion): xdr.ScVal {
   // `WebAuthnSignature` is a struct: a map with its field names in order.
   const webauthn = xdr.ScVal.scvMap([
     new xdr.ScMapEntry({ key: sym("authenticator_data"), val: bytes(assertion.authenticatorData) }),
     new xdr.ScMapEntry({ key: sym("client_data_json"), val: bytes(assertion.clientDataJSON) }),
     new xdr.ScMapEntry({ key: sym("signature"), val: bytes(assertion.signature) }),
   ]);
-  return xdr.ScVal.scvVec([sym("Passkey"), bytes(fromHex(key.publicKey)), webauthn]);
+  return xdr.ScVal.scvVec([sym("Passkey"), bytes(publicKey), webauthn]);
 }
