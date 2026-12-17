@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  STELLAR_CLI_VERSION: 30.1.0
+  # stellar/quickstart, local network at protocol 30, pinned for repeatable runs.
+  QUICKSTART: stellar/quickstart@sha256:fcf2846f875e21226f3913dd0ef8baf8ab9db89047dc2c65b971837f4423e201
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            loop-lab
+      - name: Install Stellar CLI
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libudev-dev libdbus-1-dev
+          stellar --version 2>/dev/null | grep -q "$STELLAR_CLI_VERSION" || cargo install --locked stellar-cli --version "$STELLAR_CLI_VERSION"
+      - run: make lint
+      - run: make test
+
+  end-to-end:
+    needs: contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            loop-lab
+      - name: Install Stellar CLI
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libudev-dev libdbus-1-dev
+          stellar --version 2>/dev/null | grep -q "$STELLAR_CLI_VERSION" || cargo install --locked stellar-cli --version "$STELLAR_CLI_VERSION"
+      - run: make build
+      - name: Start a local Stellar network
+        run: |
+          docker run -d -p 8000:8000 "$QUICKSTART" --local --limits unlimited
+          for i in $(seq 1 90); do
+            if curl -sf -X POST localhost:8000/rpc -H 'content-type: application/json' \
+                 -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' | grep -q healthy \
+               && curl -s localhost:8000/friendbot | grep -q friendbot; then
+              echo "node ready"; exit 0
+            fi
+            sleep 5
+          done
+          echo "node did not start"; exit 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Family flow and Loop Lab on the local network
+        working-directory: scripts
+        run: |
+          npm ci
+          node family.mjs
+          node loop-lab.mjs

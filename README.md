@@ -1,0 +1,132 @@
+# Knotless
+
+**A family account on Stellar that holds no key.** Each member approves with
+their own wallet, through Protocol 27's native delegation (CAP-71), and a
+loop guard makes sure no wallet can ever approve on the family's behalf
+without a real signature.
+
+Built for Stellar Hacks: Full Orbit (DoraHacks, December 2026).
+
+## Why
+
+Families share money across borders: one person sends, another pays the rent
+and the school fees. Shared accounts today mean sharing a secret key, or a
+multisig that stores every member's key inside the account. Then a lost phone
+means updating every shared account that phone could sign for.
+
+Protocol 27 lets an account hand its authorization to other accounts
+(CAP-71 native delegation). A Knotless family account stores its members'
+**wallets**, not their keys. When the family pays, the members who approve
+are named in the authorization, the family account checks them against its
+rules, and each member's own wallet verifies that member's own signature.
+Move to a new phone in your own wallet (or drop a lost one from another of
+your devices), and every family account you belong to keeps working,
+unchanged.
+
+Delegation has a sharp edge, though: **the zero-signature loop**. If a
+delegate authenticates one of its signers by asking that signer to authorize
+(as OpenZeppelin's `Signer::Delegated` does), and that signer is the account
+delegating to it, the host sees the delegating account as the delegate's
+caller and approves it without a signature. Each vouches for the other, and
+nobody signs anything. OpenZeppelin documents that this
+[can't be detected from inside the delegate](docs/loop-hazard.md#where-it-is-documented),
+and CAP-89 (a draft for Protocol 31) aims to close it in the protocol.
+Knotless closes it today, from the delegator's side: it checks the code of
+every wallet it delegates to, at every authorization.
+
+## How it works
+
+| Piece | What it does |
+| --- | --- |
+| [`contracts/family`](contracts/family) | The shared account. Holds no key. Fewer than `threshold` members can approve transfers of budgeted tokens until the family's solo budget for the window runs out. Everything else (bigger spends, any other call, every rule change) needs `threshold` members. |
+| [`contracts/member-wallet`](contracts/member-wallet) | A personal wallet unlocked by a passkey (WebAuthn, P-256, checked with the host's `secp256r1_verify`) or an ed25519 key. Holds up to 10 keys, so a member can add a new phone and retire a lost one. It is a **leaf**: `__check_auth` verifies one signature and never asks anyone else to authorize anything. |
+| Loop guard ([`guard.rs`](contracts/family/src/guard.rs)) | Accepts an approving wallet only if it is a classic G account, or a contract whose current code is on the family's vetted list of leaf wallets. `Address::executable` resolves CAP-85 external references, so the hash checked is the code that will actually run. Checked at every authorization, because code can change after a wallet joins, even without the wallet doing anything (see below). |
+| [`loop-lab`](loop-lab) | Reproduces the zero-signature loop with an **unmodified** OpenZeppelin smart account (stellar-accounts 0.8.0) and a delegating account with no guard. |
+
+```mermaid
+sequenceDiagram
+    participant T as Token (SAC)
+    participant F as Family account
+    participant M as Mom's wallet
+    participant D as Dad's wallet
+    T->>F: require_auth (transfer 200 XLM)
+    Note over F: approvals named in the entry: Mom, Dad<br/>both members? code vetted? (loop guard)<br/>2 approvals ≥ threshold
+    F->>M: delegate_auth
+    M-->>F: Mom's passkey signature verifies
+    F->>D: delegate_auth
+    D-->>F: Dad's passkey signature verifies
+    F-->>T: approved
+```
+
+### Two ways a wallet's code changes under you
+
+1. **The wallet upgrades itself.** The member wallet has `upgrade`. New code
+   is refused by every family until the family vets it.
+2. **Someone else repoints it (CAP-85).** A wallet deployed from an external
+   executable reference runs whatever the reference's owner points it at.
+   The owner can change thousands of wallets' code at once, and the wallets
+   do nothing. The test
+   [`cap85.rs`](contracts/family/src/test/cap85.rs) deploys Mom's wallet
+   through a provider's reference, has the provider repoint it, and shows
+   the family refusing Mom's very next approval, real key and all, while
+   Dad's approvals still work.
+
+## What is tested
+
+Status on 17 December 2026. Rust tests run in the Soroban test host. The
+scripts ran against a local Stellar network at protocol 30
+(`stellar/quickstart`, also in CI). A run on the public testnet is next.
+
+| Suite | Count | Highlights |
+| --- | --- | --- |
+| Family account | 25 | Solo budget and windows; threshold approvals; strangers and forged signatures refused; rule changes can't lock the family out; the zero-signature loop drains a family that vetted a loop wallet by mistake, and stops once un-vetted; CAP-85 repointing caught at once; a **model-based property test** comparing random families, approver sets, amounts and clock jumps against a reference model |
+| Member wallet | 15 | ed25519 and passkey proofs; wrong challenge, registration responses, missing user verification, high-`s` signatures and tampered authenticator data refused; new phone in, old phone out; property tests |
+| Loop Lab | 2 | Stock OpenZeppelin wallet: drained with zero signatures; control showing OpenZeppelin's checks really ran |
+| `scripts/family.mjs` | 10 steps | On a real node: solo spends, budget exhausted, two-member spend, strangers refused, Mom moves to a new phone, old key refused, new key works |
+| `scripts/loop-lab.mjs` | 1 run | On a real node: 100 XLM drained with zero signatures without a guard; Knotless refuses the same wallet at the door and in the authorization |
+
+## Not done yet, and what is simplified
+
+- **Fees.** The scripts pay fees from a throwaway account funded by
+  friendbot, never saved. A real app would use a fee sponsor. No key of any
+  kind is in this repository.
+- **A lost only key** can't be replaced inside the wallet: the wallet needs
+  one of its current keys to change its keys. Synced passkeys (iCloud
+  Keychain, Google Password Manager) cover most lost phones; otherwise the
+  family can swap the member's wallet with `remove_member` and `add_member`,
+  if the remaining members reach the threshold.
+- `loop-lab`'s delegator has an unauthenticated `add_signer_unchecked`, for
+  demo setup only. `contracts/loop-wallet` and everything in `loop-lab` are
+  **deliberately unsafe**. Never hold funds with them.
+- Solo budget windows are fixed, not sliding, so up to twice the budget can
+  move across a window boundary.
+- Not audited.
+
+## Run it
+
+Needs Rust (the version is pinned in `rust-toolchain.toml`), the
+[Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.1.0, Docker
+and Node 22.
+
+```sh
+make test       # build every contract and run all Rust tests
+make lint       # rustfmt, clippy (warnings are errors)
+make node       # start a local Stellar network on :8000
+make e2e        # against it: the family flow and Loop Lab scripts
+cd scripts && KNOTLESS_NETWORK=testnet node family.mjs   # scripts on testnet
+```
+
+## Security notes
+
+- Vetting a wallet's code is a trust decision. Only vet wallets whose
+  `__check_auth` verifies signatures and asks no one else to authorize.
+- G accounts are accepted as leaves because today they are verified natively
+  by their keys. If CAP-72 (contract signers on G accounts, a Protocol 31
+  draft) ships, that stops being true and the guard must check them too.
+- When a family refuses an authorization, clients only see the host's
+  `Error(Auth, InvalidAction)`. Apps must explain refusals themselves; the
+  contract's error codes show up in simulation diagnostics.
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).
