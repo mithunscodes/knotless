@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["contracts/member-wallet"]
+members = ["contracts/family", "contracts/member-wallet", "contracts/loop-wallet"]
 
 [workspace.package]
 version = "0.1.0"

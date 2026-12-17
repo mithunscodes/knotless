@@ -1,0 +1,21 @@
+[package]
+name = "knotless-family"
+description = "Knotless family account: a shared Stellar account that holds no key and approves only through its members' own wallets (CAP-71 native delegation)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+knotless-member-wallet = { path = "../member-wallet", features = ["testutils"] }
+knotless-loop-wallet = { path = "../loop-wallet" }
+proptest = "1"
