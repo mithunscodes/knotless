@@ -1,11 +1,11 @@
 import { StrKey } from "@stellar/stellar-sdk";
 import { useEffect, useMemo, useState } from "react";
-import { castOf, explain, pay, soloCheck, type SoloCheck } from "../knotless/flows";
+import { castOf, explain, pay, soloCheck, type Budget, type SoloCheck } from "../knotless/flows";
 import { requestUrl, requestUsed, startPaymentRequest, type StartedRequest } from "../knotless/requests";
 import type { Member } from "../knotless/store";
 import { Steps, type Step } from "../knotless/steps";
 import { formatXlm, formatXlmShort, xlmToStroops } from "../stellar/chain";
-import { Card, CopyButton, ledgersLeft, QrCode, Segmented, StepList } from "./bits";
+import { Card, CopyButton, ledgersLeft, QrCode, Segmented, StepList, timeLeft } from "./bits";
 import type { PanelProps } from "./Dashboard";
 import { useEnv } from "./env";
 
@@ -41,6 +41,7 @@ export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: 
   const { left } = check;
   const solo = stroops !== null && check.solo;
   const cap = budget?.perPayment ?? null;
+  const why = stroops === null ? "" : whyShared(check, budget, payer.name, others.length ? others.map((m) => m.name).join(" or ") : "another member", stroops);
   // Co-approvers: whoever was picked, else the first others, up to the threshold.
   const picked = others.filter((m) => extra.includes(m.name));
   const coApprovers = solo ? [] : [...picked, ...others.filter((m) => !picked.includes(m))].slice(0, threshold - 1);
@@ -71,7 +72,9 @@ export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: 
         const sent = await pay(chain, fees, record, { to, amount: stroops, approvers: who }, log);
         addActivity({ tone: "ok", text: `${names} paid ${formatXlm(stroops)} XLM to ${toName}${who.length === 1 ? " (solo)" : ""}`, tx: sent.hash });
       } catch (e) {
-        addActivity({ tone: "refused", text: `${names}: ${formatXlm(stroops)} XLM to ${toName} refused. ${explain(e, castOf(record))}` });
+        // A solo try the app already knew was over a rule: say which, in the same words as the hint.
+        const reason = who.length === 1 && !solo ? why : explain(e, castOf(record));
+        addActivity({ tone: "refused", text: `${names}: ${formatXlm(stroops)} XLM to ${toName} refused by the family contract. ${reason}` });
       }
     });
 
@@ -121,7 +124,7 @@ export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: 
               <strong>
                 Needs {threshold} approvals: {approvers.map((m) => m.name).join(" and ")}.
               </strong>{" "}
-              {whyShared(check, cap, left)}
+              {why}
               {others.length > threshold - 1 && (
                 <span className="pick">
                   With:{" "}
@@ -158,6 +161,9 @@ export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: 
           </button>
         )}
       </div>
+      {!solo && stroops !== null && (
+        <small className="hint">"Try with {payer.name} alone" sends it anyway, to show the family contract refusing it on chain, not just this app.</small>
+      )}
       <StepList steps={steps} testId="pay-steps" />
       {request && (
         <RequestBox
@@ -175,14 +181,25 @@ export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: 
   );
 }
 
-/** Which rule means one person can't approve this alone, in words. */
-function whyShared(check: SoloCheck, cap: bigint | null, left: bigint): string {
-  const capText = cap !== null ? `the ${formatXlmShort(cap)} XLM per-payment limit` : "";
-  const leftText = `today's allowance (${formatXlm(left)} XLM left)`;
-  if (check.overCap && check.overAllowance) return `It's over ${capText} and over ${leftText}.`;
-  if (check.overCap) return `It's over ${capText} for one person, even though ${leftText} could cover it.`;
-  if (check.overAllowance) return `It's over ${leftText}.`;
-  return "There's no allowance for paying alone.";
+/**
+ * Why one person can't approve this alone, how much they could pay alone,
+ * and who else can approve it, in plain words.
+ */
+function whyShared(check: SoloCheck, budget: Budget | null, payer: string, others: string, amount: bigint): string {
+  const cap = budget?.perPayment ?? null;
+  const left = check.left;
+  const amountText = `${formatXlm(amount)} XLM`;
+  if (!budget) return `There's no allowance for paying alone, so ${others} needs to approve.`;
+  if (check.overAllowance && left <= 0n) {
+    const reset = budget.resetsAt > Date.now() / 1000 ? ` It resets in ${timeLeft(budget.resetsAt)}.` : "";
+    return `Today's allowance is used up, so ${others} needs to approve.${reset}`;
+  }
+  const reasons: string[] = [];
+  if (check.overCap && cap !== null) reasons.push(`${amountText} is over the ${formatXlmShort(cap)} XLM limit for one payment`);
+  if (check.overAllowance) reasons.push(`only ${formatXlm(left)} XLM of today's allowance is left`);
+  const sentence = reasons.join(", and ");
+  const most = cap !== null && cap < left ? cap : left;
+  return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}. ${payer} can pay up to ${formatXlmShort(most)} XLM alone, or ${others} approves the ${amountText}.`;
 }
 
 /** The link and QR code for a request, and its status until it's used or expires. */

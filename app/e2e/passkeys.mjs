@@ -128,7 +128,7 @@ try {
   const capVerdict = await page
     .waitForFunction(() => /Needs/.test(document.querySelector('[data-testid="verdict"]')?.innerText ?? "") && document.querySelector('[data-testid="verdict"]').innerText, { timeout: 30_000 })
     .then((h) => h.jsonValue(), () => "no verdict");
-  check("60 XLM needs two approvals: over the 50 XLM per-payment limit", /per-payment limit/.test(capVerdict) && /Needs 2/.test(capVerdict), capVerdict);
+  check("60 XLM needs two approvals: over the 50 XLM limit for one payment", /limit for one payment/.test(capVerdict) && /Needs 2/.test(capVerdict), capVerdict);
   await pay("Mom tries 60 XLM alone, over the per-payment limit", "60", { alone: true, expect: "refused" });
   const solo = await pay("Mom pays 50 XLM alone with her passkey", "50", { expect: "ok" });
   check("one passkey approval for a solo payment", solo.filter((s) => / approves with the passkey/.test(s.text)).length === 1);

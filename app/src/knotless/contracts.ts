@@ -148,13 +148,13 @@ export const FAMILY_ERRORS: Record<number, string> = {
   1: "No member approved it.",
   2: "That wallet is not a member of this family.",
   3: "Refused by the loop guard: that wallet's code is not a vetted leaf wallet, so it could approve with no signature at all.",
-  4: "It needs more approvals. Solo approvals only cover plain payments within today's allowance.",
+  4: "One person can't approve this alone: it's more than what's left of today's allowance (or it isn't a plain payment). Another member needs to approve.",
   5: "That would leave too few members to reach the approval threshold.",
   6: "That wallet is already a member.",
   7: "That wallet is not a member.",
   8: "The family has reached a limit (10 members, 8 budgeted tokens, 16 vetted codes).",
   9: "That amount is not allowed.",
-  10: "It needs more approvals: it's over the per-payment limit for one person alone.",
+  10: "One person can't approve this alone: it's over the limit for one payment. Another member needs to approve.",
 };
 
 export const WALLET_ERRORS: Record<number, string> = {
