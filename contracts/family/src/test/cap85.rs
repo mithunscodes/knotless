@@ -75,6 +75,7 @@ fn a_wallet_repointed_through_an_external_reference_is_refused_at_once() {
             Vec::from_array(&env, [mom.clone(), dad.clone()]),
             2u32,
             Map::from_array(&env, [(token.clone(), 100i128)]),
+            Map::<Address, i128>::new(&env),
             DAY,
             Vec::from_array(&env, [wallet_code.clone()]),
         ),

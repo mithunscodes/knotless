@@ -1,5 +1,5 @@
 // End to end on a real node: a family account with two members, a daily
-// solo budget, two-member approvals for bigger spends, a stranger refused,
+// solo budget with a per-payment cap, two-member approvals for bigger spends, a stranger refused,
 // and a move to a new phone without touching the family account.
 //
 //   node family.mjs              local quickstart node (docker, port 8000)
@@ -33,12 +33,13 @@ const family = await deploy(net, payer, familyCode, familyArgs({
   members: [mom.wallet, dad.wallet],
   threshold: 2,
   soloLimits: { [token]: 100n * XLM },
+  paymentCaps: { [token]: 60n * XLM },
   windowSecs: 86_400n,
   leafCodes: [walletCode],
 }));
 await send(net, payer, transferOp(token, payer.publicKey(), family, 500n * XLM));
 const shop = (await fundedKeypair(net)).publicKey();
-console.log(`family account ${family}, funded with 500 XLM; solo budget 100 XLM a day; 2 approvals above it`);
+console.log(`family account ${family}, funded with 500 XLM; solo budget 100 XLM a day, at most 60 XLM a payment; 2 approvals above it`);
 
 let failures = 0;
 async function step(label, expectOk, run) {
@@ -58,6 +59,7 @@ async function step(label, expectOk, run) {
 const pay = (amount, ...approvers) =>
   sendWithAuth(net, payer, transferOp(token, family, shop, amount * XLM), familyApproval(net, family, approvers));
 
+await step("Mom pays 70 XLM alone (over the 60 XLM per-payment cap)", false, () => pay(70n, mom));
 await step("Mom pays 60 XLM alone", true, () => pay(60n, mom));
 await step("Dad pays 40 XLM alone (same family budget)", true, () => pay(40n, dad));
 await step("Mom pays 1 XLM more alone (budget used up)", false, () => pay(1n, mom));

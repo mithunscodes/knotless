@@ -22,16 +22,23 @@ export const ed25519Signer = (kp) => xdr.ScVal.scvVec([sym("Ed25519"), bytes(kp.
 export const ed25519Proof = (kp, payload) =>
   xdr.ScVal.scvVec([sym("Ed25519"), bytes(kp.rawPublicKey()), bytes(kp.sign(Buffer.from(payload)))]);
 
+/** A token -> i128 map as an ScVal. Map keys must be sorted. */
+function tokenMap(amounts) {
+  return xdr.ScVal.scvMap(
+    Object.entries(amounts)
+      .map(([token, amount]) => ({ key: Address.fromString(token).toScVal(), amount }))
+      .sort((a, b) => Buffer.compare(a.key.toXDR(), b.key.toXDR()))
+      .map(({ key, amount }) => new xdr.ScMapEntry({ key, val: nativeToScVal(amount, { type: "i128" }) })),
+  );
+}
+
 /** Constructor arguments for the family account. */
-export function familyArgs({ members, threshold, soloLimits, windowSecs, leafCodes }) {
-  const limits = Object.entries(soloLimits)
-    .map(([token, limit]) => ({ key: Address.fromString(token).toScVal(), limit }))
-    .sort((a, b) => Buffer.compare(a.key.toXDR(), b.key.toXDR()))
-    .map(({ key, limit }) => new xdr.ScMapEntry({ key, val: nativeToScVal(limit, { type: "i128" }) }));
+export function familyArgs({ members, threshold, soloLimits, paymentCaps = {}, windowSecs, leafCodes }) {
   return [
     xdr.ScVal.scvVec(members.map((m) => Address.fromString(m).toScVal())),
     xdr.ScVal.scvU32(threshold),
-    xdr.ScVal.scvMap(limits),
+    tokenMap(soloLimits),
+    tokenMap(paymentCaps),
     nativeToScVal(windowSecs, { type: "u64" }),
     xdr.ScVal.scvVec(leafCodes.map((h) => bytes(h))),
   ];

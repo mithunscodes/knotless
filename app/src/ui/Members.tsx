@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { castOf, explain, moveToNewPhone, payWithRetiredKey, soloLeft } from "../knotless/flows";
+import { castOf, explain, moveToNewPhone, payWithRetiredKey, soloCheck } from "../knotless/flows";
 import type { Member } from "../knotless/store";
 import { Steps, type Step } from "../knotless/steps";
 import { STROOPS_PER_XLM } from "../stellar/chain";
@@ -45,7 +45,7 @@ function MemberRow({ member, record, view, busy, runFlow, update, addActivity }:
       try {
         // Within the allowance the old key can try alone; past it, others join so the family's rules pass.
         const threshold = view?.threshold ?? record.members.length;
-        const others = soloLeft(view?.budget ?? null) >= STROOPS_PER_XLM ? [] : record.members.filter((m) => m !== member).slice(0, threshold - 1);
+        const others = soloCheck(view?.budget ?? null, STROOPS_PER_XLM).solo ? [] : record.members.filter((m) => m !== member).slice(0, threshold - 1);
         const payment = { to: record.payees[0].address, amount: STROOPS_PER_XLM };
         const sent = await payWithRetiredKey(chain, fees, record, member, others, payment, log);
         addActivity({ tone: "refused", text: `${member.name}'s old phone still paid 1 XLM (unexpected)`, tx: sent.hash });

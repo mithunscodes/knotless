@@ -15,6 +15,7 @@ export function Setup({ onCreated }: { onCreated: (record: FamilyRecord) => void
   const [names, setNames] = useState(["Mom", "Dad"]);
   const [threshold, setThreshold] = useState(2);
   const [allowance, setAllowance] = useState("100");
+  const [cap, setCap] = useState("50");
   const [keyKind, setKeyKind] = useState<KeyKind>(passkeysSupported() ? "passkey" : "ed25519");
   const [steps, setSteps] = useState<Step[]>([]);
   const [busy, setBusy] = useState(false);
@@ -28,7 +29,14 @@ export function Setup({ onCreated }: { onCreated: (record: FamilyRecord) => void
   } catch {
     soloLimit = null;
   }
-  const ready = namesOk && soloLimit !== null && soloLimit < DEPOSIT && !busy;
+  let paymentCap: bigint | null = null;
+  try {
+    paymentCap = xlmToStroops(cap);
+  } catch {
+    paymentCap = null;
+  }
+  const capOk = paymentCap !== null && paymentCap > 0n && soloLimit !== null && paymentCap <= soloLimit;
+  const ready = namesOk && soloLimit !== null && soloLimit < DEPOSIT && capOk && !busy;
 
   const setName = (i: number, value: string) => setNames((prev) => prev.map((n, j) => (j === i ? value : n)));
   const setCount = (count: number) => {
@@ -37,13 +45,13 @@ export function Setup({ onCreated }: { onCreated: (record: FamilyRecord) => void
   };
 
   const start = async () => {
-    if (!ready || soloLimit === null) return;
+    if (!ready || soloLimit === null || paymentCap === null) return;
     setBusy(true);
     setError(null);
     const log = new Steps(setSteps);
     try {
       const fees = await log.run("Get test XLM for network fees from friendbot (a throwaway fee payer in this browser)", () => payer());
-      const record = await createFamily(chain, fees, { names: trimmed, keyKind, threshold, soloLimit, deposit: DEPOSIT }, log);
+      const record = await createFamily(chain, fees, { names: trimmed, keyKind, threshold, soloLimit, paymentCap, deposit: DEPOSIT }, log);
       const withNote = withActivity(record, { tone: "info", text: `Family account created for ${trimmed.join(", ")}` });
       saveFamily(withNote);
       onCreated(withNote);
@@ -61,8 +69,8 @@ export function Setup({ onCreated }: { onCreated: (record: FamilyRecord) => void
         <h1>One family account. Everyone's own passkey. No key that can drain it.</h1>
         <p className="lead">
           Knotless holds no key of its own. Each person approves from their own passkey wallet, through Stellar's native
-          delegation (Protocol 27). Anyone can make small payments alone, within a daily allowance. Bigger ones need two of
-          you.
+          delegation (Protocol 27). Anyone can make small payments alone, within a per-payment limit and a daily allowance.
+          Bigger ones need two of you.
         </p>
       </section>
 
@@ -95,6 +103,14 @@ export function Setup({ onCreated }: { onCreated: (record: FamilyRecord) => void
                 <input inputMode="decimal" value={allowance} onChange={(e) => setAllowance(e.target.value)} aria-label="Daily allowance in XLM" data-testid="allowance" />
                 <span>XLM</span>
               </span>
+            </label>
+            <label className="field">
+              <span>Most anyone can pay alone at once</span>
+              <span className="input-unit">
+                <input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-label="Per-payment limit in XLM" data-testid="payment-cap" />
+                <span>XLM</span>
+              </span>
+              <small className="hint">So one tap can't spend the whole day's allowance. Bigger payments need a second approval.</small>
             </label>
             {names.length > 2 && (
               <label className="field">
@@ -130,6 +146,7 @@ export function Setup({ onCreated }: { onCreated: (record: FamilyRecord) => void
           </button>
           {!namesOk && <p className="form-error">Give everyone a different name (20 characters at most).</p>}
           {soloLimit !== null && soloLimit >= DEPOSIT && <p className="form-error">Keep the allowance below the 500 XLM deposit.</p>}
+          {soloLimit !== null && !capOk && <p className="form-error">Keep the per-payment limit above zero and no more than the daily allowance.</p>}
           <StepList steps={steps} testId="setup-steps" />
           {error && (
             <p className="form-error" role="alert">
@@ -146,8 +163,8 @@ export function Setup({ onCreated }: { onCreated: (record: FamilyRecord) => void
           <div className="explain-item">
             <h3>Rules on chain</h3>
             <p>
-              The family contract checks every approval: who approved, what for, and how much of today's allowance is left. Rule
-              changes always need the full threshold.
+              The family contract checks every approval: who approved, what for, how big the payment is, and how much of today's
+              allowance is left. Rule changes always need the full threshold.
             </p>
           </div>
           <div className="explain-item">

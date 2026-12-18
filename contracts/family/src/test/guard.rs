@@ -40,6 +40,7 @@ fn family_with_vetted_loop_wallet() -> Looped {
             Vec::from_array(&env, [looper.clone()]),
             1u32,
             Map::<Address, i128>::new(&env),
+            Map::<Address, i128>::new(&env),
             DAY,
             Vec::from_array(&env, [loop_code]),
         ),

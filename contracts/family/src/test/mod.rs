@@ -51,6 +51,11 @@ pub(crate) struct Fam {
 
 impl Fam {
     pub fn new(n: usize, threshold: u32, limit: i128) -> Self {
+        Self::with_cap(n, threshold, limit, None)
+    }
+
+    /// Like [`Fam::new`], with a per-payment cap on solo payments.
+    pub fn with_cap(n: usize, threshold: u32, limit: i128, cap: Option<i128>) -> Self {
         let env = Env::default();
         env.ledger().set_sequence_number(100);
         env.ledger().set_timestamp(START);
@@ -70,6 +75,10 @@ impl Fam {
                 Vec::from_iter(&env, wallets[..n].iter().map(|(w, _)| w.clone())),
                 threshold,
                 Map::from_array(&env, [(token.clone(), limit)]),
+                match cap {
+                    Some(c) => Map::from_array(&env, [(token.clone(), c)]),
+                    None => Map::new(&env),
+                },
                 DAY,
                 Vec::from_array(&env, [leaf.clone()]),
             ),

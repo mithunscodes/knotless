@@ -40,6 +40,14 @@ pub struct SoloLimitChanged {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaymentCapChanged {
+    #[topic]
+    pub token: Address,
+    pub cap: Option<i128>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WindowChanged {
     pub window_secs: u64,
 }

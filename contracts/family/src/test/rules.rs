@@ -142,6 +142,7 @@ fn bad_families_cannot_be_created() {
     let budget = Map::from_array(env, [(f.token.clone(), 100i128)]);
     let leaf = Vec::from_array(env, [f.leaf.clone()]);
     let both = Vec::from_array(env, [mom.clone(), dad.clone()]);
+    let no_caps = Map::<Address, i128>::new(env);
 
     type Case = (Vec<Address>, u32, Map<Address, i128>, u64);
     let cases: [Case; 6] = [
@@ -165,7 +166,14 @@ fn bad_families_cannot_be_created() {
     for (members, threshold, limits, window) in cases {
         assert!(!can_create(
             env,
-            (members, threshold, limits, window, leaf.clone())
+            (
+                members,
+                threshold,
+                limits,
+                no_caps.clone(),
+                window,
+                leaf.clone()
+            )
         ));
     }
     // A plain random contract address isn't a vetted wallet.
@@ -175,10 +183,58 @@ fn bad_families_cannot_be_created() {
             Vec::from_array(env, [Address::generate(env)]),
             1u32,
             budget.clone(),
+            no_caps.clone(),
+            DAY,
+            leaf.clone()
+        ),
+    ));
+    // A negative per-payment cap.
+    assert!(!can_create(
+        env,
+        (
+            both.clone(),
+            2u32,
+            budget.clone(),
+            Map::from_array(env, [(f.token.clone(), -1i128)]),
             DAY,
             leaf.clone()
         ),
     ));
     // And the control: a good family can be created.
-    assert!(can_create(env, (both, 2u32, budget, DAY, leaf)));
+    assert!(can_create(env, (both, 2u32, budget, no_caps, DAY, leaf)));
+}
+
+#[test]
+fn changing_and_removing_the_per_payment_cap() {
+    let f = Fam::with_cap(2, 2, 100, Some(30));
+    assert!(!f.pay(&[0], 31), "over the cap");
+
+    let set = |cap: Option<i128>| {
+        f.invocation(
+            "set_payment_cap",
+            vec![wt::sc_address(&f.token), wt::to_scval(&f.env, cap)],
+        )
+    };
+    f.approve(set(Some(50)), &[0]);
+    assert!(
+        f.client().try_set_payment_cap(&f.token, &Some(50)).is_err(),
+        "one member can't raise the cap"
+    );
+    f.approve(set(Some(50)), &[0, 1]);
+    f.client().set_payment_cap(&f.token, &Some(50));
+    assert_eq!(f.client().budget(&f.token).unwrap().per_payment, Some(50));
+    assert!(f.pay(&[0], 50));
+    assert!(!f.pay(&[0], 51));
+
+    f.approve(set(Some(-1)), &[0, 1]);
+    assert_eq!(
+        f.client().try_set_payment_cap(&f.token, &Some(-1)),
+        Err(Ok(Error::InvalidAmount))
+    );
+
+    f.approve(set(None), &[0, 1]);
+    f.client().set_payment_cap(&f.token, &None);
+    assert_eq!(f.client().budget(&f.token).unwrap().per_payment, None);
+    assert!(f.pay(&[0], 50), "only the daily budget is left: 50 of 100");
+    assert!(!f.pay(&[0], 1));
 }

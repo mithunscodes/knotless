@@ -1,9 +1,9 @@
 import type { Keypair } from "@stellar/stellar-sdk";
 import { useCallback, useEffect, useState } from "react";
-import { castOf, explain, readFamily, setAllowance, soloLeft, topUp, type FamilyView } from "../knotless/flows";
+import { castOf, explain, readFamily, setAllowance, setPaymentCap, soloLeft, topUp, type FamilyView } from "../knotless/flows";
 import { withActivity, type ActivityItem, type FamilyRecord } from "../knotless/store";
 import { Steps, type Step } from "../knotless/steps";
-import { STROOPS_PER_XLM, xlmToStroops } from "../stellar/chain";
+import { formatXlmShort, STROOPS_PER_XLM, xlmToStroops } from "../stellar/chain";
 import { AddressChip, Card, ExplorerLink, shorten, StepList, timeLeft, Xlm } from "./bits";
 import { useEnv } from "./env";
 import { MembersPanel } from "./Members";
@@ -135,7 +135,8 @@ function BalanceCard({ record, view, busy, runFlow, addActivity, onForget, loadE
 
 function AllowanceCard({ record, view, busy, runFlow, addActivity }: PanelProps) {
   const { chain } = useEnv();
-  const [editing, setEditing] = useState(false);
+  // Which rule is being changed: the daily allowance or the per-payment limit.
+  const [editing, setEditing] = useState<"allowance" | "cap" | null>(null);
   const [value, setValue] = useState("");
   const [steps, setSteps] = useState<Step[]>([]);
   const budget = view?.budget ?? null;
@@ -153,18 +154,25 @@ function AllowanceCard({ record, view, busy, runFlow, addActivity }: PanelProps)
     limit = null;
   }
 
+  const what = editing === "cap" ? "per-payment limit" : "daily allowance";
   const change = () =>
     limit !== null &&
+    editing !== null &&
     runFlow(async (fees) => {
       const log = new Steps(setSteps);
       try {
-        const sent = await setAllowance(chain, fees, record, approvers, limit, log);
-        addActivity({ tone: "ok", text: `${approvers.map((m) => m.name).join(" and ")} changed the daily allowance to ${value} XLM`, tx: sent.hash });
-        setEditing(false);
+        const set = editing === "cap" ? setPaymentCap : setAllowance;
+        const sent = await set(chain, fees, record, approvers, limit, log);
+        addActivity({ tone: "ok", text: `${approvers.map((m) => m.name).join(" and ")} changed the ${what} to ${value} XLM`, tx: sent.hash });
+        setEditing(null);
       } catch (e) {
-        addActivity({ tone: "refused", text: `Allowance change refused: ${explain(e, castOf(record))}` });
+        addActivity({ tone: "refused", text: `${editing === "cap" ? "Per-payment limit" : "Allowance"} change refused: ${explain(e, castOf(record))}` });
       }
     });
+  const edit = (which: "allowance" | "cap") => {
+    setValue("");
+    setEditing(which);
+  };
 
   return (
     <Card
@@ -172,7 +180,7 @@ function AllowanceCard({ record, view, busy, runFlow, addActivity }: PanelProps)
       testId="allowance-card"
       aside={
         !editing && (
-          <button type="button" className="link" onClick={() => setEditing(true)} disabled={busy}>
+          <button type="button" className="link" onClick={() => edit("allowance")} disabled={busy} data-testid="change-allowance">
             Change
           </button>
         )
@@ -190,6 +198,23 @@ function AllowanceCard({ record, view, busy, runFlow, addActivity }: PanelProps)
             left of <Xlm stroops={budget.limit} digits={0} />
             {open ? <span className="muted"> · resets in {timeLeft(budget.resetsAt)}</span> : <span className="muted"> · nothing spent yet today</span>}
           </p>
+          <p className="meter-text" data-testid="payment-cap-text">
+            {budget.perPayment !== null ? (
+              <>
+                Up to <strong>{formatXlmShort(budget.perPayment)} XLM</strong> per payment alone
+              </>
+            ) : (
+              <span className="muted">No per-payment limit</span>
+            )}
+            {!editing && (
+              <>
+                {" · "}
+                <button type="button" className="link" onClick={() => edit("cap")} disabled={busy} data-testid="change-cap">
+                  Change
+                </button>
+              </>
+            )}
+          </p>
         </>
       ) : (
         <p className="placeholder">{view ? "No allowance: every payment needs the threshold." : "Reading…"}</p>
@@ -197,13 +222,20 @@ function AllowanceCard({ record, view, busy, runFlow, addActivity }: PanelProps)
       {editing && (
         <div className="inline-form">
           <span className="input-unit">
-            <input inputMode="decimal" value={value} placeholder="150" onChange={(e) => setValue(e.target.value)} aria-label="New daily allowance in XLM" disabled={busy} />
+            <input
+              inputMode="decimal"
+              value={value}
+              placeholder={editing === "cap" ? "50" : "150"}
+              onChange={(e) => setValue(e.target.value)}
+              aria-label={editing === "cap" ? "New per-payment limit in XLM" : "New daily allowance in XLM"}
+              disabled={busy}
+            />
             <span>XLM</span>
           </span>
           <button type="button" className="primary" onClick={change} disabled={busy || limit === null}>
             Approve as {approvers.map((m) => m.name).join(" + ")}
           </button>
-          <button type="button" className="ghost" onClick={() => setEditing(false)} disabled={busy}>
+          <button type="button" className="ghost" onClick={() => setEditing(null)} disabled={busy}>
             Cancel
           </button>
           <small className="hint">A rule change: it needs {threshold} approvals, never just one.</small>
@@ -216,17 +248,19 @@ function AllowanceCard({ record, view, busy, runFlow, addActivity }: PanelProps)
 
 function RulesCard({ record, view }: PanelProps) {
   const threshold = view?.threshold ?? record.members.length;
+  const cap = view?.budget?.perPayment ?? null;
   return (
-    <Card title="Rules on chain">
+    <Card title="Rules on chain" testId="rules-card">
       <ul className="rules">
         <li>
-          <strong>Any one of you</strong> can pay, up to the daily allowance.
+          <strong>Any one of you</strong> can pay alone
+          {cap !== null ? ` up to ${formatXlmShort(cap)} XLM at a time, within the daily allowance.` : ", up to the daily allowance."}
         </li>
         <li>
           <strong>
             {threshold} of {record.members.length}
           </strong>{" "}
-          for bigger payments, any other call, and every rule change.
+          for {cap !== null ? "anything over the per-payment limit or the allowance" : "bigger payments"}, any other call, and every rule change.
         </li>
         <li>
           <strong>Loop guard:</strong> an approving wallet must run vetted leaf code (member wallet <code className="mono">{shorten(record.walletCode, 6, 4)}</code>),

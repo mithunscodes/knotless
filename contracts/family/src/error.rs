@@ -30,4 +30,7 @@ pub enum Error {
     LimitReached = 8,
     /// Budgets can't be negative and the window can't be zero.
     InvalidAmount = 9,
+    /// Fewer than `threshold` members can't approve this: one payment is over
+    /// the per-payment cap, even if the solo budget could cover it.
+    OverPaymentCap = 10,
 }

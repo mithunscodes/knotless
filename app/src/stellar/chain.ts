@@ -247,6 +247,9 @@ export function xlmToStroops(xlm: string | number): bigint {
   return BigInt(whole || "0") * STROOPS_PER_XLM + BigInt(frac.padEnd(7, "0"));
 }
 
+/** Whole amounts without decimals ("50"), others with two ("50.50"). */
+export const formatXlmShort = (stroops: bigint): string => formatXlm(stroops, stroops % STROOPS_PER_XLM === 0n ? 0 : 2);
+
 export function formatXlm(stroops: bigint, digits = 2): string {
   const negative = stroops < 0n;
   const abs = negative ? -stroops : stroops;

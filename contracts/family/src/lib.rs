@@ -9,7 +9,8 @@
 //!
 //! * **Small spends**: fewer than `threshold` members may approve transfers
 //!   of a budgeted token, while the family's solo budget for that token lasts
-//!   in the current window.
+//!   in the current window and no single payment is over the token's
+//!   per-payment cap.
 //! * **Everything else** (bigger spends, any other call, every rule change)
 //!   needs `threshold` distinct members.
 //! * **Loop guard**: every approving wallet is checked at every
@@ -54,6 +55,9 @@ pub struct BudgetView {
     pub limit: i128,
     /// Moved so far in the current window.
     pub spent: i128,
+    /// Most that fewer than `threshold` members can move in one payment, or
+    /// `None` if only the window budget applies.
+    pub per_payment: Option<i128>,
     /// When the current window closes. Zero when no window is open.
     pub resets_at: u64,
 }
@@ -70,6 +74,7 @@ impl FamilyAccount {
     ///   checked.
     /// * `threshold`: approvals needed beyond the solo budget.
     /// * `solo_limits`: solo budget per token contract, per window.
+    /// * `payment_caps`: most one solo payment may move, per token contract.
     /// * `window_secs`: length of a budget window, e.g. 86400 for a day.
     /// * `leaf_codes`: Wasm hashes of vetted leaf wallets.
     pub fn __constructor(
@@ -77,22 +82,28 @@ impl FamilyAccount {
         members: Vec<Address>,
         threshold: u32,
         solo_limits: Map<Address, i128>,
+        payment_caps: Map<Address, i128>,
         window_secs: u64,
         leaf_codes: Vec<BytesN<32>>,
     ) {
         if members.len() > MAX_MEMBERS
             || solo_limits.len() > MAX_BUDGETED_TOKENS
+            || payment_caps.len() > MAX_BUDGETED_TOKENS
             || leaf_codes.len() > MAX_LEAF_CODES
         {
             panic_with_error!(&env, Error::LimitReached);
         }
-        if window_secs == 0 || solo_limits.values().iter().any(|l| l < 0) {
+        if window_secs == 0
+            || solo_limits.values().iter().any(|l| l < 0)
+            || payment_caps.values().iter().any(|c| c < 0)
+        {
             panic_with_error!(&env, Error::InvalidAmount);
         }
         let mut cfg = Config {
             members: Vec::new(&env),
             threshold,
             solo_limits,
+            payment_caps,
             window_secs,
             leaf_codes: Vec::new(&env),
         };
@@ -182,6 +193,30 @@ impl FamilyAccount {
         Ok(())
     }
 
+    /// Sets the most one solo payment of `token` may move, or removes the
+    /// cap with `None`, after which only the solo budget limits it. Payments
+    /// over the cap need `threshold` members.
+    pub fn set_payment_cap(env: Env, token: Address, cap: Option<i128>) -> Result<(), Error> {
+        let mut cfg = authorized(&env);
+        match cap {
+            Some(c) if c < 0 => return Err(Error::InvalidAmount),
+            Some(c) => {
+                if !cfg.payment_caps.contains_key(token.clone())
+                    && cfg.payment_caps.len() >= MAX_BUDGETED_TOKENS
+                {
+                    return Err(Error::LimitReached);
+                }
+                cfg.payment_caps.set(token.clone(), c);
+            }
+            None => {
+                cfg.payment_caps.remove(token.clone());
+            }
+        }
+        save(&env, &cfg)?;
+        events::PaymentCapChanged { token, cap }.publish(&env);
+        Ok(())
+    }
+
     /// Sets the length of a solo budget window. Takes effect from the next
     /// window.
     pub fn set_window(env: Env, window_secs: u64) -> Result<(), Error> {
@@ -239,12 +274,13 @@ impl FamilyAccount {
         let cfg = storage::config(&env);
         let limit = cfg.solo_limits.get(token.clone())?;
         let now = env.ledger().timestamp();
-        let prev = storage::spent_book(&env).get(token);
+        let prev = storage::spent_book(&env).get(token.clone());
         let window = budget::open_window(prev, now, cfg.window_secs);
         let open = prev.is_some_and(|p| p == window);
         Some(BudgetView {
             limit,
             spent: window.amount,
+            per_payment: cfg.payment_caps.get(token),
             resets_at: if open {
                 window.window_start.saturating_add(cfg.window_secs)
             } else {
@@ -297,6 +333,15 @@ impl CustomAccountInterface for FamilyAccount {
                     .solo_limits
                     .get(token.clone())
                     .ok_or(Error::NeedsMoreApprovals)?;
+                // One authorization is one payment, however many transfers it
+                // is split into.
+                if cfg
+                    .payment_caps
+                    .get(token.clone())
+                    .is_some_and(|cap| amount > cap)
+                {
+                    return Err(Error::OverPaymentCap);
+                }
                 let next =
                     budget::charge(book.get(token.clone()), now, cfg.window_secs, limit, amount)?;
                 book.set(token, next);

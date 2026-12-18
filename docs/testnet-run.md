@@ -6,6 +6,9 @@ the transaction on stellar.expert. Testnet is reset from time to time; after
 a reset these links stop working, and the commands at the end recreate all
 of it.
 
+This run predates the per-payment cap (added 18 December 2026), so the
+family below has a daily allowance only.
+
 ## Passkeys, from the web app
 
 `app/e2e/passkeys.mjs` with `E2E_NETWORK=testnet`: the web app in headless

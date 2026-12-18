@@ -1,10 +1,10 @@
 import { StrKey } from "@stellar/stellar-sdk";
 import { useEffect, useMemo, useState } from "react";
-import { castOf, explain, pay, soloLeft } from "../knotless/flows";
+import { castOf, explain, pay, soloCheck, type SoloCheck } from "../knotless/flows";
 import { requestUrl, requestUsed, startPaymentRequest, type StartedRequest } from "../knotless/requests";
 import type { Member } from "../knotless/store";
 import { Steps, type Step } from "../knotless/steps";
-import { formatXlm, xlmToStroops } from "../stellar/chain";
+import { formatXlm, formatXlmShort, xlmToStroops } from "../stellar/chain";
 import { Card, CopyButton, ledgersLeft, QrCode, Segmented, StepList } from "./bits";
 import type { PanelProps } from "./Dashboard";
 import { useEnv } from "./env";
@@ -16,7 +16,7 @@ export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: 
   const [payerName, setPayerName] = useState(record.members[0].name);
   const [payee, setPayee] = useState(record.payees[0].address);
   const [custom, setCustom] = useState("");
-  const [amount, setAmount] = useState("60");
+  const [amount, setAmount] = useState("30");
   const [extra, setExtra] = useState<string[]>([]);
   const [steps, setSteps] = useState<Step[]>([]);
   const [request, setRequest] = useState<StartedRequest | null>(null);
@@ -36,8 +36,11 @@ export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: 
   }
 
   const threshold = view?.threshold ?? record.members.length;
-  const left = soloLeft(view?.budget ?? null);
-  const solo = stroops !== null && stroops <= left;
+  const budget = view?.budget ?? null;
+  const check = soloCheck(budget, stroops ?? 0n);
+  const { left } = check;
+  const solo = stroops !== null && check.solo;
+  const cap = budget?.perPayment ?? null;
   // Co-approvers: whoever was picked, else the first others, up to the threshold.
   const picked = others.filter((m) => extra.includes(m.name));
   const coApprovers = solo ? [] : [...picked, ...others.filter((m) => !picked.includes(m))].slice(0, threshold - 1);
@@ -108,14 +111,17 @@ export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: 
         <div className={`verdict ${solo ? "solo" : "shared"}`} data-testid="verdict">
           {solo ? (
             <>
-              <strong>{payer.name} can approve this alone.</strong> It fits today's allowance ({formatXlm(left)} XLM left).
+              <strong>{payer.name} can approve this alone.</strong>{" "}
+              {cap !== null
+                ? `It's within the ${formatXlmShort(cap)} XLM per-payment limit and today's allowance (${formatXlm(left)} XLM left).`
+                : `It fits today's allowance (${formatXlm(left)} XLM left).`}
             </>
           ) : (
             <>
               <strong>
                 Needs {threshold} approvals: {approvers.map((m) => m.name).join(" and ")}.
               </strong>{" "}
-              It's over today's allowance ({formatXlm(left)} XLM left).
+              {whyShared(check, cap, left)}
               {others.length > threshold - 1 && (
                 <span className="pick">
                   With:{" "}
@@ -167,6 +173,16 @@ export function PayPanel({ record, view, busy, runFlow, addActivity, refresh }: 
       )}
     </Card>
   );
+}
+
+/** Which rule means one person can't approve this alone, in words. */
+function whyShared(check: SoloCheck, cap: bigint | null, left: bigint): string {
+  const capText = cap !== null ? `the ${formatXlmShort(cap)} XLM per-payment limit` : "";
+  const leftText = `today's allowance (${formatXlm(left)} XLM left)`;
+  if (check.overCap && check.overAllowance) return `It's over ${capText} and over ${leftText}.`;
+  if (check.overCap) return `It's over ${capText} for one person, even though ${leftText} could cover it.`;
+  if (check.overAllowance) return `It's over ${leftText}.`;
+  return "There's no allowance for paying alone.";
 }
 
 /** The link and QR code for a request, and its status until it's used or expires. */

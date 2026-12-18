@@ -44,7 +44,7 @@ every wallet it delegates to, at every authorization.
 
 | Piece | What it does |
 | --- | --- |
-| [`contracts/family`](contracts/family) | The shared account. Holds no key. Fewer than `threshold` members can approve transfers of budgeted tokens until the family's solo budget for the window runs out. Everything else (bigger spends, any other call, every rule change) needs `threshold` members. |
+| [`contracts/family`](contracts/family) | The shared account. Holds no key. Fewer than `threshold` members can approve transfers of budgeted tokens until the family's solo budget for the window runs out, and no single payment may be over the per-payment cap. Everything else (payments over the cap or the budget, any other call, every rule change) needs `threshold` members. |
 | [`contracts/member-wallet`](contracts/member-wallet) | A personal wallet unlocked by a passkey (WebAuthn, P-256, checked with the host's `secp256r1_verify`) or an ed25519 key. Holds up to 10 keys, so a member can add a new phone and retire a lost one. It is a **leaf**: `__check_auth` verifies one signature and never asks anyone else to authorize anything. |
 | Loop guard ([`guard.rs`](contracts/family/src/guard.rs)) | Accepts an approving wallet only if it is a classic G account, or a contract whose current code is on the family's vetted list of leaf wallets. `Address::executable` resolves CAP-85 external references, so the hash checked is the code that will actually run. Checked at every authorization, because code can change after a wallet joins, even without the wallet doing anything (see below). |
 | [`loop-lab`](loop-lab) | Reproduces the zero-signature loop with an **unmodified** OpenZeppelin smart account (stellar-accounts 0.8.0) and a delegating account with no guard. |
@@ -87,7 +87,10 @@ sequenceDiagram
   option). The app deploys one member wallet per person, then the family
   account, and moves 500 test XLM in.
 - **Pay.** Pick who pays, whom and how much. The app reads the allowance
-  from the chain and says whether one approval is enough. It builds an
+  and the per-payment limit from the chain and says whether one approval is
+  enough, and if not, which rule needs the second one: the payment is over
+  the per-payment limit, over what's left of today's allowance, or both.
+  The contract enforces both rules itself. It builds an
   `ADDRESS_WITH_DELEGATES` authorization naming the approving wallets; each
   member signs the same payload with their passkey (the WebAuthn challenge
   is the Soroban payload); then it simulates again with the signed tree, so
@@ -107,8 +110,12 @@ sequenceDiagram
 - **New phone.** The old passkey adds the new one to the member's wallet, the
   new one removes the old, and "Try the old phone" shows the old key
   refused. The family account is never touched.
-- **Rule change.** Raising the allowance needs the threshold, never one
-  member.
+- **Per-payment limit.** Set at the start next to the daily allowance
+  (default 50 XLM of a 100 XLM day), so one tap can't spend the whole day's
+  allowance. A payment over it needs a second approval even when the
+  allowance could cover it.
+- **Rule change.** Raising the allowance or the per-payment limit needs the
+  threshold, never one member.
 - **Loop Lab.** Builds the zero-signature loop with stock OpenZeppelin code,
   lets a stranger drain it, and shows Knotless refusing the same wallet.
 
@@ -128,12 +135,12 @@ testnet ([transactions](docs/testnet-run.md)).
 
 | Suite | Count | Highlights |
 | --- | --- | --- |
-| Family account | 25 | Solo budget and windows; threshold approvals; strangers and forged signatures refused; rule changes can't lock the family out; the zero-signature loop drains a family that vetted a loop wallet by mistake, and stops once un-vetted; CAP-85 repointing caught at once; a **model-based property test** comparing random families, approver sets, amounts and clock jumps against a reference model |
+| Family account | 27 | Solo budget and windows; per-payment cap (over the cap needs the threshold even within the budget, and changing it needs the threshold); threshold approvals; strangers and forged signatures refused; rule changes can't lock the family out; the zero-signature loop drains a family that vetted a loop wallet by mistake, and stops once un-vetted; CAP-85 repointing caught at once; a **model-based property test** comparing random families, caps, approver sets, amounts and clock jumps against a reference model |
 | Member wallet | 15 | ed25519 and passkey proofs; wrong challenge, registration responses, missing user verification, high-`s` signatures and tampered authenticator data refused; new phone in, old phone out; property tests |
 | Loop Lab | 2 | Stock OpenZeppelin wallet: drained with zero signatures; control showing OpenZeppelin's checks really ran |
-| `scripts/family.mjs` | 10 steps | On a real node: solo spends, budget exhausted, two-member spend, strangers refused, Mom moves to a new phone, old key refused, new key works |
+| `scripts/family.mjs` | 11 steps | On a real node: a solo payment over the per-payment cap refused, solo spends, budget exhausted, two-member spend, strangers refused, Mom moves to a new phone, old key refused, new key works |
 | `scripts/loop-lab.mjs` | 1 run | On a real node: 100 XLM drained with zero signatures without a guard; Knotless refuses the same wallet at the door and in the authorization |
-| `app/e2e/passkeys.mjs` | 20 checks | The web app in Chrome, virtual passkeys, real node: family created with two passkey wallets, solo spends, allowance used up, two-passkey spend, an approval link approved in a second browser profile that holds only Dad's passkey, new phone, old phone refused by its own wallet, allowance raised by both, Loop Lab drained and refused |
+| `app/e2e/passkeys.mjs` | 23 checks | The web app in Chrome, virtual passkeys, real node: family created with two passkey wallets, a payment over the per-payment limit flagged and refused alone, solo spends, allowance used up, two-passkey spend, an approval link approved in a second browser profile that holds only Dad's passkey, new phone, old phone refused by its own wallet, allowance and per-payment limit raised by both, Loop Lab drained and refused |
 
 ## What is mocked, simplified or not done yet
 

@@ -2,7 +2,7 @@
 // Each flow reports its progress through `Steps`.
 import { Keypair, nativeToScVal, Operation, xdr } from "@stellar/stellar-sdk";
 import { toHex } from "../passkey/webauthn";
-import { addressVal, Chain, ChainError, formatXlm, transferOp, type Authorize, type Sent } from "../stellar/chain";
+import { addressVal, Chain, ChainError, formatXlm, formatXlmShort, transferOp, type Authorize, type Sent } from "../stellar/chain";
 import {
   DAY_SECS,
   FAMILY_ERRORS,
@@ -58,6 +58,8 @@ export interface FamilyPlan {
   threshold: number;
   /** Solo allowance per day, in stroops. */
   soloLimit: bigint;
+  /** Most one person may pay alone at once, in stroops. */
+  paymentCap: bigint;
   /** XLM moved in at the start, in stroops. */
   deposit: bigint;
 }
@@ -95,7 +97,7 @@ export async function createFamily(chain: Chain, payer: Keypair, plan: FamilyPla
   }
 
   const family = await steps.run(
-    `Create the family account: any one of you up to ${formatXlm(plan.soloLimit, 0)} XLM a day, ${plan.threshold} of ${members.length} above that`,
+    `Create the family account: any one of you up to ${formatXlmShort(plan.paymentCap)} XLM a payment and ${formatXlm(plan.soloLimit, 0)} XLM a day, ${plan.threshold} of ${members.length} above that`,
     () =>
       chain.deploy(
         payer,
@@ -104,6 +106,7 @@ export async function createFamily(chain: Chain, payer: Keypair, plan: FamilyPla
           members: members.map((m) => m.wallet),
           threshold: plan.threshold,
           soloLimits: { [token]: plan.soloLimit },
+          paymentCaps: { [token]: plan.paymentCap },
           windowSecs: DAY_SECS,
           leafCodes: [walletCode],
         }),
@@ -203,6 +206,16 @@ export function setAllowance(chain: Chain, payer: Keypair, record: FamilyRecord,
   return asFamily(chain, payer, record, op, approvers.map((m) => approverOf(m)), steps);
 }
 
+/** Sets the most one person may pay alone at once. A rule change: needs the threshold. */
+export function setPaymentCap(chain: Chain, payer: Keypair, record: FamilyRecord, approvers: Member[], cap: bigint, steps: Steps): Promise<Sent> {
+  const op = Operation.invokeContractFunction({
+    contract: record.family,
+    function: "set_payment_cap",
+    args: [addressVal(record.token), nativeToScVal(cap, { type: "i128" })],
+  });
+  return asFamily(chain, payer, record, op, approvers.map((m) => approverOf(m)), steps);
+}
+
 export function topUp(chain: Chain, payer: Keypair, record: FamilyRecord, amount: bigint): Promise<Sent> {
   return chain.send(payer, transferOp(record.token, payer.publicKey(), record.family, amount));
 }
@@ -246,6 +259,8 @@ export interface Budget {
   spent: bigint;
   /** Unix seconds when the current window closes, or 0 if none is open. */
   resetsAt: number;
+  /** Most one person may pay alone at once, or null if there is no such limit. */
+  perPayment: bigint | null;
 }
 
 export interface FamilyView {
@@ -266,6 +281,8 @@ interface RawBudget {
   limit: bigint;
   spent: bigint;
   resets_at: bigint;
+  /** Missing on families created before the per-payment limit existed. */
+  per_payment?: bigint | null;
 }
 
 export async function readFamily(chain: Chain, reader: string, record: FamilyRecord): Promise<FamilyView> {
@@ -279,7 +296,9 @@ export async function readFamily(chain: Chain, reader: string, record: FamilyRec
   ]);
   return {
     balance,
-    budget: budget ? { limit: budget.limit, spent: budget.spent, resetsAt: Number(budget.resets_at) } : null,
+    budget: budget
+      ? { limit: budget.limit, spent: budget.spent, resetsAt: Number(budget.resets_at), perPayment: budget.per_payment ?? null }
+      : null,
     threshold: Number(config.threshold),
     members: config.members,
     keyCounts: Object.fromEntries(keyCounts),
@@ -291,4 +310,23 @@ export function soloLeft(budget: Budget | null, nowSecs = Date.now() / 1000): bi
   if (!budget) return 0n;
   const open = budget.resetsAt > nowSecs;
   return open ? budget.limit - budget.spent : budget.limit;
+}
+
+/** Why one person can or can't approve a payment alone. */
+export interface SoloCheck {
+  solo: boolean;
+  /** Left of today's allowance. */
+  left: bigint;
+  /** The payment is over the per-payment limit. */
+  overCap: boolean;
+  /** The payment is over what's left of today's allowance. */
+  overAllowance: boolean;
+}
+
+/** Whether one person can approve `amount` alone, and if not, which rule stops it. */
+export function soloCheck(budget: Budget | null, amount: bigint, nowSecs = Date.now() / 1000): SoloCheck {
+  const left = soloLeft(budget, nowSecs);
+  const overCap = budget?.perPayment != null && amount > budget.perPayment;
+  const overAllowance = amount > left;
+  return { solo: budget !== null && !overCap && !overAllowance, left, overCap, overAllowance };
 }

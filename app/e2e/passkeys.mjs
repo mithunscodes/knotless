@@ -123,9 +123,16 @@ try {
   };
 
   // ----- Payments -----
-  const solo = await pay("Mom pays 60 XLM alone with her passkey", "60", { expect: "ok" });
+  await waitIdle();
+  await setInput('[data-testid="amount"]', "60");
+  const capVerdict = await page
+    .waitForFunction(() => /Needs/.test(document.querySelector('[data-testid="verdict"]')?.innerText ?? "") && document.querySelector('[data-testid="verdict"]').innerText, { timeout: 30_000 })
+    .then((h) => h.jsonValue(), () => "no verdict");
+  check("60 XLM needs two approvals: over the 50 XLM per-payment limit", /per-payment limit/.test(capVerdict) && /Needs 2/.test(capVerdict), capVerdict);
+  await pay("Mom tries 60 XLM alone, over the per-payment limit", "60", { alone: true, expect: "refused" });
+  const solo = await pay("Mom pays 50 XLM alone with her passkey", "50", { expect: "ok" });
   check("one passkey approval for a solo payment", solo.filter((s) => / approves with the passkey/.test(s.text)).length === 1);
-  await pay("Dad pays 40 XLM alone (same daily allowance)", "40", { payer: "Dad", expect: "ok" });
+  await pay("Dad pays 50 XLM alone (same daily allowance)", "50", { payer: "Dad", expect: "ok" });
   await pay("Mom tries 1 XLM alone after the allowance is used", "1", { alone: true, expect: "refused" });
   const shared = await pay("Mom and Dad pay 200 XLM together", "200", { expect: "ok" });
   check("two passkey approvals for a shared payment", shared.filter((s) => / approves with the passkey/.test(s.text)).length === 2);
@@ -195,16 +202,24 @@ try {
 
   // ----- Rule change: needs both -----
   await waitIdle();
-  await clickByText('[data-testid="allowance-card"]', "Change");
+  await page.click('[data-testid="change-allowance"]');
   await setInput('input[aria-label="New daily allowance in XLM"]', "150");
   before = await activityCount();
   await clickByText('[data-testid="allowance-card"]', "Approve as");
   await waitForActivity(before);
   check("Mom and Dad (new phone) raise the allowance to 150 XLM", (await latestActivity()).text.includes("changed the daily allowance"), (await latestActivity()).text);
   await page.waitForFunction(() => /of 150/.test(document.querySelector('[data-testid="allowance-left"]')?.innerText ?? ""), { timeout: 60_000 });
-  await pay("Dad pays 50 XLM alone with his new phone", "50", { payer: "Dad", expect: "ok" });
+  await waitIdle();
+  await page.click('[data-testid="change-cap"]');
+  await setInput('input[aria-label="New per-payment limit in XLM"]', "60");
+  before = await activityCount();
+  await clickByText('[data-testid="allowance-card"]', "Approve as");
+  await waitForActivity(before);
+  check("Mom and Dad raise the per-payment limit to 60 XLM", (await latestActivity()).text.includes("changed the per-payment limit"), (await latestActivity()).text);
+  await page.waitForFunction(() => /Up to 60 XLM/.test(document.querySelector('[data-testid="payment-cap-text"]')?.innerText ?? ""), { timeout: 60_000 });
+  await pay("Dad pays 55 XLM alone with his new phone", "55", { payer: "Dad", expect: "ok" });
   const final = await page
-    .waitForFunction(() => /30\.00/.test(document.querySelector('[data-testid="balance"]')?.innerText ?? ""), { timeout: 60_000 })
+    .waitForFunction(() => /25\.00/.test(document.querySelector('[data-testid="balance"]')?.innerText ?? ""), { timeout: 60_000 })
     .then(() => true, () => false);
   check("final balance", final, await balance());
   await shot("04-after-rotation");

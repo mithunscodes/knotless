@@ -20,6 +20,10 @@ pub struct Config {
     pub threshold: u32,
     /// Solo budget per token contract, per window.
     pub solo_limits: Map<Address, i128>,
+    /// Most fewer than `threshold` members may move in one payment, per
+    /// token contract. A token with no cap here is limited only by its solo
+    /// budget.
+    pub payment_caps: Map<Address, i128>,
     /// Length of a solo budget window, in seconds.
     pub window_secs: u64,
     /// Wasm hashes of contract wallets vetted as leaf wallets: wallets whose

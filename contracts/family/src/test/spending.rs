@@ -173,3 +173,20 @@ fn approvals_are_published() {
     };
     assert_eq!(mine.events(), &[family.to_xdr(&f.env, &f.family)]);
 }
+
+#[test]
+fn a_payment_over_the_cap_needs_the_threshold_even_within_the_budget() {
+    let f = Fam::with_cap(2, 2, 100, Some(40));
+    assert!(!f.pay(&[0], 41), "over the cap, though the budget has 100");
+    assert!(f.pay(&[0], 40), "at the cap");
+    assert!(f.pay(&[1], 40));
+    assert!(
+        !f.pay(&[0], 21),
+        "under the cap, but only 20 of the budget is left"
+    );
+    assert!(f.pay(&[0], 20));
+    assert!(f.pay(&[0, 1], 500), "two members aren't capped");
+
+    let budget = f.client().budget(&f.token).unwrap();
+    assert_eq!((budget.spent, budget.per_payment), (100, Some(40)));
+}

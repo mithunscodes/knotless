@@ -38,6 +38,8 @@ export interface FamilyRules {
   threshold: number;
   /** Solo budget per token contract, in the token's smallest unit. */
   soloLimits: Record<string, bigint>;
+  /** Most one solo payment may move, per token contract. */
+  paymentCaps?: Record<string, bigint>;
   windowSecs: bigint;
   /** Wasm hashes of vetted leaf wallets. */
   leafCodes: Uint8Array[];
@@ -48,16 +50,23 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
   return a.length - b.length;
 }
 
-/** The family account's constructor arguments. Map keys must be sorted. */
+/** A token -> i128 map as an ScVal. Map keys must be sorted. */
+function tokenMap(amounts: Record<string, bigint>): xdr.ScVal {
+  return xdr.ScVal.scvMap(
+    Object.entries(amounts)
+      .map(([token, amount]) => ({ key: Address.fromString(token).toScVal(), amount }))
+      .sort((a, b) => compareBytes(a.key.toXDR(), b.key.toXDR()))
+      .map(({ key, amount }) => new xdr.ScMapEntry({ key, val: nativeToScVal(amount, { type: "i128" }) })),
+  );
+}
+
+/** The family account's constructor arguments. */
 export function familyArgs(rules: FamilyRules): xdr.ScVal[] {
-  const limits = Object.entries(rules.soloLimits)
-    .map(([token, limit]) => ({ key: Address.fromString(token).toScVal(), limit }))
-    .sort((a, b) => compareBytes(a.key.toXDR(), b.key.toXDR()))
-    .map(({ key, limit }) => new xdr.ScMapEntry({ key, val: nativeToScVal(limit, { type: "i128" }) }));
   return [
     xdr.ScVal.scvVec(rules.members.map((m) => Address.fromString(m).toScVal())),
     xdr.ScVal.scvU32(rules.threshold),
-    xdr.ScVal.scvMap(limits),
+    tokenMap(rules.soloLimits),
+    tokenMap(rules.paymentCaps ?? {}),
     nativeToScVal(rules.windowSecs, { type: "u64" }),
     xdr.ScVal.scvVec(rules.leafCodes.map((h) => xdr.ScVal.scvBytes(h))),
   ];
@@ -145,6 +154,7 @@ export const FAMILY_ERRORS: Record<number, string> = {
   7: "That wallet is not a member.",
   8: "The family has reached a limit (10 members, 8 budgeted tokens, 16 vetted codes).",
   9: "That amount is not allowed.",
+  10: "It needs more approvals: it's over the per-payment limit for one person alone.",
 };
 
 export const WALLET_ERRORS: Record<number, string> = {
